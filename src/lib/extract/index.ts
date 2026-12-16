@@ -6,6 +6,7 @@ import { findDeadline } from './dates';
 import { findMoney, listAmounts } from './money';
 import { findReference, findLabelQuote } from './reference';
 import { findIban } from './iban';
+import { hotelCancelledByProperty } from './hotel';
 import { nextActionText, replyText, REL_UNKNOWN } from '../templates';
 
 export { detectLanguage } from './language';
@@ -54,17 +55,18 @@ export function regenerateActions(card: ActionCard): ActionCard {
   const type = card.docType.value ?? 'unknown';
   const docLang = card.docLanguage.value ?? 'en';
   const out = { ...card };
+  const hotelCancelled = type === 'hotel_cancellation' && hotelCancelledByProperty(card.ocrText);
   if (!card.nextAction.edited) {
     // a Guess amount (or one with two possible readings) is never stated as fact in the next step
-    let text = nextActionText(type, card.userLanguage, card.deadline.value, statedAmount(card.amount), card.docLanguage.value);
+    let text = nextActionText(type, card.userLanguage, card.deadline.value, statedAmount(card.amount), card.docLanguage.value, hotelCancelled);
     if (!card.deadline.value && card.deadline.calc) text += ' ' + REL_UNKNOWN[card.userLanguage].replace('{rule}', card.deadline.calc.ruleSnippet);
     out.nextAction = { text };
   }
   if (!card.reply.edited) {
     out.reply = {
       docLang,
-      docText: replyText(type, docLang, card.reference.value, card.docLanguage.value === card.userLanguage),
-      userText: replyText(type, card.userLanguage, card.reference.value, card.docLanguage.value === card.userLanguage),
+      docText: replyText(type, docLang, card.reference.value, card.docLanguage.value === card.userLanguage, hotelCancelled),
+      userText: replyText(type, card.userLanguage, card.reference.value, card.docLanguage.value === card.userLanguage, hotelCancelled),
     };
   }
   return out;

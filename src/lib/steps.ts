@@ -5,6 +5,7 @@
 import type { ActionCard, DocType, Lang } from './types';
 import { LANGS } from './types';
 import { formatDate } from './templates';
+import { hotelCancelledByProperty } from './extract/hotel';
 
 type Six = readonly [string, string, string, string, string, string];
 interface Step { d?: Six; n: Six }
@@ -108,6 +109,13 @@ const STEPS: Record<DocType, Step[]> = {
   ],
 };
 
+const HOTEL_CANCELLED_STEPS: Step[] = [
+  { n: ['Check the letter: the hotel cancelled your stay, and see what refund it offers.', 'Prüfen Sie das Schreiben: Das Hotel hat Ihren Aufenthalt storniert. Sehen Sie nach, welche Erstattung angeboten wird.', "Vérifiez le courrier : l'hôtel a annulé votre séjour ; regardez quel remboursement il propose.", 'Compruebe la carta: el hotel ha cancelado su estancia; vea qué reembolso ofrece.', "Controlla la lettera: l'hotel ha cancellato il tuo soggiorno; guarda quale rimborso propone.", 'Verifique a carta: o hotel cancelou a sua estadia; veja que reembolso oferece.'] },
+  { d: ['Do what the letter asks to receive the refund (for example, confirm your bank details) before {date}.', 'Tun Sie vor dem {date}, was das Schreiben für die Erstattung verlangt (zum Beispiel Ihre Bankverbindung bestätigen).', 'Faites ce que demande le courrier pour recevoir le remboursement (par exemple, confirmer vos coordonnées bancaires) avant le {date}.', 'Haga lo que pide la carta para recibir el reembolso (por ejemplo, confirmar sus datos bancarios) antes del {date}.', 'Fai quanto chiede la lettera per ricevere il rimborso (per esempio, conferma le tue coordinate bancarie) entro il {date}.', 'Faça o que a carta pede para receber o reembolso (por exemplo, confirmar os seus dados bancários) antes de {date}.'],
+    n: ['Do what the letter asks to receive the refund (for example, confirm your bank details) by the date it gives.', 'Tun Sie bis zu dem genannten Datum, was das Schreiben für die Erstattung verlangt (zum Beispiel Ihre Bankverbindung bestätigen).', 'Faites ce que demande le courrier pour recevoir le remboursement (par exemple, confirmer vos coordonnées bancaires) avant la date indiquée.', 'Haga lo que pide la carta para recibir el reembolso (por ejemplo, confirmar sus datos bancarios) antes de la fecha indicada.', 'Fai quanto chiede la lettera per ricevere il rimborso (per esempio, conferma le tue coordinate bancarie) entro la data indicata.', 'Faça o que a carta pede para receber o reembolso (por exemplo, confirmar os seus dados bancários) até à data indicada.'] },
+  KEEP,
+];
+
 const IDX = Object.fromEntries(LANGS.map((l, i) => [l, i])) as Record<Lang, number>;
 
 /** Steps for this card in the card language. */
@@ -115,7 +123,8 @@ export function stepsFor(card: ActionCard): string[] {
   const L = card.userLanguage;
   const type = card.docType.value ?? 'unknown';
   const date = card.deadline.value ? formatDate(card.deadline.value, L) : null;
-  return STEPS[type].map((s) => (date && s.d ? s.d[IDX[L]].split('{date}').join(date) : s.n[IDX[L]]));
+  const list = type === 'hotel_cancellation' && hotelCancelledByProperty(card.ocrText) ? HOTEL_CANCELLED_STEPS : STEPS[type];
+  return list.map((s) => (date && s.d ? s.d[IDX[L]].split('{date}').join(date) : s.n[IDX[L]]));
 }
 /** Toggle a tick; returns the new card. */
 export function toggleStep(card: ActionCard, i: number): ActionCard {
