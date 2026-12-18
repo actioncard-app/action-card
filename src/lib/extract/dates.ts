@@ -1,3 +1,4 @@
+import { hotelActionDate, hotelStatus } from './hotel';
 import type { Confidence, DateSeen, DeadlineCalc, DeadlineKind, DocType, Field, OtherDeadline } from '../types';
 import { findRelativeDeadlines } from './relative';
 import { fold, foldDoc, registerVocab, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
@@ -177,11 +178,14 @@ function prox(dist: number): number {
 
 export interface DeadlineResult { field: Field<string> & { kind: DeadlineKind; calc?: DeadlineCalc }; seen: DateSeen[]; others: OtherDeadline[] }
 
-function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[]): { field: Field<string> & { kind: DeadlineKind }; score: number; seen: DateSeen[] } {
+function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[], cancelled: boolean): { field: Field<string> & { kind: DeadlineKind }; score: number; seen: DateSeen[] } {
   const f = digitFix(foldDoc(text));
   const ls = lines(text);
   const seen: DateSeen[] = cands.map((c) => ({ iso: c.iso, snippet: snippetFor(text, c.start, c.end), precision: c.precision }));
   const notFound = { field: { value: null, snippet: null, confidence: null, kind: (docType === 'medicine_label' ? 'expiry' : 'deadline') as DeadlineKind }, seen, score: 0 };
+  if (cancelled) {
+    cands = cands.filter(c => c.precision === 'day' && hotelActionDate(text.slice(0, c.start)));
+  }
   if (!cands.length) return notFound;
 
   type Scored = { c: DateCand; score: number; kind: DeadlineKind; cueStart?: number; dist: number; cue?: string };
@@ -248,7 +252,11 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[])
 
 export function findDeadline(text: string, docType: DocType, docLang: string | null): DeadlineResult {
   const cands = findDates(text, { englishUS: docLang === 'en' && /\$|usd/i.test(text) });
-  const abs = findAbsoluteDeadline(text, docType, cands);
+  const cancelled = docType === 'hotel_cancellation' && hotelStatus(text) !== 'active';
+  const abs = findAbsoluteDeadline(text, docType, cands, cancelled);
+  if (cancelled) {
+    return { field: abs.field, seen: abs.seen, others: [] };
+  }
   const rel = findRelativeDeadlines(text, cands);
   const others: OtherDeadline[] = [];
   const strongAbsolute = abs.field.value !== null && abs.score >= 1.2 && abs.field.kind !== 'appointment';

@@ -32,10 +32,10 @@ const KW: Record<Exclude<DocType, 'unknown'>, [string, number][]> = {
   utility_bill: [
     ['stromrechnung', 3], ['jahresabrechnung', 3], ['abschlag', 2], ['abschlagszahlung', 3], ['stadtwerke', 3], ['kwh', 2], ['verbrauch', 2], ['netzentgelt', 3], ['grundpreis', 2], ['arbeitspreis', 3], ['strom', 1], ['erdgas', 2], ['zahlernummer', 2], ['kundennummer', 1],
     ['electricity', 2], ['energy bill', 3], ['gas bill', 3], ['water bill', 3], ['meter reading', 2], ['standing charge', 3], ['unit rate', 3], ['broadband', 2], ['mobile bill', 3], ['account number', 1], ['utility bill', 3], ['utilities', 2], ['water & power', 3], ['water and power', 3], ['service interruption', 3], ['disconnection notice', 3], ['shut-off', 2], ['shutoff notice', 3], ['past due balance', 3], ['electric bill', 3], ['electricity bill', 3], ['electric company', 3], ['power co', 2], ['power company', 3], ['gas company', 3], ['water department', 3], ['electric', 1], ['meter', 1], ['utility', 2], ['gasrechnung', 3], ['wasserrechnung', 3], ['facture de gaz', 3], ['facture d\'eau', 3], ['factura de gas', 3], ['factura del agua', 3], ['factura de agua', 3], ['bolletta gas', 3], ['bolletta acqua', 3], ['fatura da agua', 3], ['fatura de gas', 3], ['avoid service', 2],
-    ['facture d\'electricite', 3], ["facture d'energie", 3], ['edf', 2], ['engie', 2], ['consommation', 2], ['abonnement', 1], ['releve', 1], ['electricite', 2], ['point de livraison', 3],
-    ['factura de luz', 3], ['factura de electricidad', 3], ['factura electrica', 3], ['factura de la luz', 3], ['iberdrola', 3], ['endesa', 3], ['naturgy', 3], ['potencia contratada', 3], ['termino de energia', 3], ['consumo', 2], ['cups', 2], ['electricidad', 2],
+    ['facture d\'electricite', 3], ['edf', 2], ['engie', 2], ['consommation', 2], ['abonnement', 1], ['releve', 1], ['electricite', 2], ['point de livraison', 3],
+    ['factura de luz', 3], ['iberdrola', 3], ['endesa', 3], ['naturgy', 3], ['potencia contratada', 3], ['termino de energia', 3], ['consumo', 2], ['cups', 2], ['electricidad', 2],
     ['bolletta', 3], ['enel', 3], ['fornitura', 2], ['consumi', 2], ['codice pod', 3], ['pod', 1], ['energia elettrica', 3], ['spesa per la materia energia', 3],
-    ['edp', 3], ['fatura de eletricidade', 3], ['fatura da luz', 3], ['fatura de luz', 3], ['eletricidade', 2], ['potencia contratada', 3], ['cpe', 2], ['leitura', 1],
+    ['edp', 3], ['fatura de eletricidade', 3], ['eletricidade', 2], ['potencia contratada', 3], ['cpe', 2], ['leitura', 1],
   ],
   benefits_office: [
     ['jobcenter', 3], ['burgergeld', 3], ['agentur fur arbeit', 3], ['arbeitsagentur', 3], ['mitwirkungspflicht', 3], ['sozialamt', 3], ['wohngeld', 3], ['kindergeld', 3], ['familienkasse', 3], ['elterngeld', 3], ['leistungsbescheid', 3], ['bedarfsgemeinschaft', 3], ['weiterbewilligungsantrag', 3],
@@ -128,8 +128,16 @@ const RES = Object.fromEntries(
   Object.entries(KW).map(([t, list]) => [t, list.map(([p, w]) => [phraseRe([p]), w] as const)]),
 ) as unknown as Record<Exclude<DocType, 'unknown'>, (readonly [RegExp, number])[]>;
 
+// A bill named as supporting evidence is not an instruction to pay.
+// Only give the extra title weight to headings, including OCR-wrapped titles.
+const BILL_TITLE = /^(?:factura\s+(?:de\s+(?:electricidad|la luz)|electrica)|facture\s+d'energie|fatura\s+(?:da|de) luz)\b/im;
+const BILL_AS_PROOF = /\b(?:aporte|aportar|presente|presentar|adjunte|envie|acreditar|justificante de domicilio|justificatif|fournir|fournissez|joindre|transmettre|comprovativo|apresente|junte|provide|submit|proof of address|reichen sie|vorlegen|presentare|allegare)\b[^.!?]{0,120}\b(?:factura (?:de (?:la luz|luz|electricidad)|electrica)|facture d'(?:electricite|energie)|fatura (?:de eletricidade|da luz|de luz)|bolletta|stromrechnung|(?:electricity|utility|energy) bill)\b/;
+
 export function detectDocType(text: string): Field<DocType> & { scores: Record<string, number> } {
   const f = foldDoc(text);
+  // Repair only these same-length OCR substitutions for both title and proof checks.
+  const plain = fold(text).replace(/’/g, "'").replace(/\b(?:electricldad|e1ectricidad)\b/g, 'electricidad');
+  const title = BILL_TITLE.exec(plain);
   const scores: Record<string, number> = {};
   const firstHit: Record<string, { start: number; end: number; w: number }> = {};
   for (const [type, list] of Object.entries(RES)) {
@@ -143,6 +151,13 @@ export function detectDocType(text: string): Field<DocType> & { scores: Record<s
         const m = re.exec(f);
         if (m && (!firstHit[type] || w > firstHit[type].w)) firstHit[type] = { start: m.index, end: m.index + m[0].length, w };
       }
+    }
+    if (type === 'utility_bill') {
+      if (title) {
+        s += 3;
+        firstHit[type] = { start: title.index, end: title.index + title[0].length, w: 3 };
+      }
+      if (BILL_AS_PROOF.test(plain.replace(/\s+/g, ' '))) s = 0;
     }
     // "500 mg", "10 ml" style dosage hints
     if (type === 'medicine_label') {
@@ -159,7 +174,7 @@ export function detectDocType(text: string): Field<DocType> & { scores: Record<s
   // Clear: a strong keyword match well ahead of every other type (e.g. "Electric bill" + "Power Co."), or one strong,
   // specific phrase (weight 3, e.g. "Gas bill") with no keyword of any other type at all
   const confidence: Confidence = (margin >= 6 && scores[best] >= 8) || (margin >= 4 && scores[best] >= 5) || (scores[second] === 0 && (firstHit[best]?.w ?? 0) >= 3) ? 'high' : margin >= 3 ? 'medium' : 'low';
-  const hit = cleanestHit(text, f, RES[best as Exclude<DocType, 'unknown'>]) ?? firstHit[best];
+  const hit = (best === 'utility_bill' && title ? firstHit[best] : null) ?? cleanestHit(text, f, RES[best as Exclude<DocType, 'unknown'>]) ?? firstHit[best];
   return {
     value: best as DocType,
     snippet: hit ? snippetFor(text, hit.start, hit.end) : null,

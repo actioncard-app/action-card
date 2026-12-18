@@ -1,3 +1,4 @@
+import type { HotelStatus } from './extract/hotel';
 import type { DocType, Lang } from './types';
 import { TYPE_LABEL_EXTRA as V1_TYPE_EXTRA } from './templates-v1';
 import { V1_LABEL, V1_NEXT, V1_REPLY } from './templates-v1';
@@ -157,33 +158,37 @@ const NEXT: Record<DocType, { withDate: T; noDate: T }> = {
   },
 };
 
-/** Hotel/property cancelled the stay (see extract/hotel.ts): the guest is owed a refund, so the advice is the reverse
- *  of the guest-cancellation advice in NEXT.hotel_cancellation. */
-const HOTEL_CANCELLED_NEXT: { withDate: T; noDate: T } = {
-  withDate: {
-    en: 'The hotel cancelled your stay. To get your refund, follow what the letter asks (for example, confirm your bank details) before {date}. Keep a copy of the letter.',
-    de: 'Das Hotel hat Ihren Aufenthalt storniert. Damit Sie Ihre Erstattung erhalten, tun Sie vor dem {date}, was das Schreiben verlangt (zum Beispiel Ihre Bankverbindung bestätigen). Bewahren Sie eine Kopie des Schreibens auf.',
-    fr: "L'hôtel a annulé votre séjour. Pour obtenir votre remboursement, faites ce que demande le courrier (par exemple, confirmer vos coordonnées bancaires) avant le {date}. Gardez une copie du courrier.",
-    es: 'El hotel ha cancelado su estancia. Para recibir su reembolso, haga lo que pide la carta (por ejemplo, confirmar sus datos bancarios) antes del {date}. Guarde una copia de la carta.',
-    it: "L'hotel ha cancellato il tuo soggiorno. Per ricevere il rimborso, fai quanto chiede la lettera (per esempio, conferma le tue coordinate bancarie) entro il {date}. Conserva una copia della lettera.",
-    pt: 'O hotel cancelou a sua estadia. Para receber o reembolso, faça o que a carta pede (por exemplo, confirmar os seus dados bancários) antes de {date}. Guarde uma cópia da carta.',
-  },
-  noDate: {
-    en: 'The hotel cancelled your stay. To get your refund, follow what the letter asks (for example, confirm your bank details) by the date it gives, or contact the hotel.',
-    de: 'Das Hotel hat Ihren Aufenthalt storniert. Damit Sie Ihre Erstattung erhalten, tun Sie bis zu dem im Schreiben genannten Datum, was es verlangt (zum Beispiel Ihre Bankverbindung bestätigen), oder wenden Sie sich an das Hotel.',
-    fr: "L'hôtel a annulé votre séjour. Pour obtenir votre remboursement, faites ce que demande le courrier (par exemple, confirmer vos coordonnées bancaires) avant la date indiquée, ou contactez l'hôtel.",
-    es: 'El hotel ha cancelado su estancia. Para recibir su reembolso, haga lo que pide la carta (por ejemplo, confirmar sus datos bancarios) antes de la fecha que indica, o contacte con el hotel.',
-    it: "L'hotel ha cancellato il tuo soggiorno. Per ricevere il rimborso, fai quanto chiede la lettera (per esempio, conferma le tue coordinate bancarie) entro la data indicata, oppure contatta l'hotel.",
-    pt: 'O hotel cancelou a sua estadia. Para receber o reembolso, faça o que a carta pede (por exemplo, confirmar os seus dados bancários) até à data indicada, ou contacte o hotel.',
-  },
+const PROPERTY_CANCELLED: T = {
+  en: 'The hotel cancelled your stay. Keep the notice and check whether a refund applies.',
+  de: 'Das Hotel hat Ihren Aufenthalt storniert. Bewahren Sie das Schreiben auf und prüfen Sie, ob Ihnen eine Erstattung zusteht.',
+  fr: "L’hôtel a annulé votre séjour. Conservez le courrier et vérifiez si vous avez droit à un remboursement.",
+  es: 'El hotel ha cancelado su estancia. Guarde el aviso y compruebe si le corresponde un reembolso.',
+  it: 'L’hotel ha cancellato il tuo soggiorno. Conserva la comunicazione e verifica se hai diritto a un rimborso.',
+  pt: 'O hotel cancelou a sua estadia. Guarde o aviso e verifique se tem direito a um reembolso.',
+};
+const CANCELLATION_CONFIRMED: T = {
+  en: 'Keep the cancellation confirmation and check for any refund or charges.',
+  de: 'Bewahren Sie die Stornierungsbestätigung auf und prüfen Sie mögliche Erstattungen oder Gebühren.',
+  fr: "Conservez la confirmation d’annulation et vérifiez les éventuels remboursements ou frais.",
+  es: 'Guarde la confirmación de cancelación y compruebe si hay reembolsos o cargos.',
+  it: 'Conserva la conferma di cancellazione e verifica eventuali rimborsi o addebiti.',
+  pt: 'Guarde a confirmação do cancelamento e verifique se há reembolsos ou encargos.',
+};
+export const CHECK_REQUEST: T = {
+  en: 'Verify the request directly with the hotel using a trusted contact before {date}.',
+  de: 'Prüfen Sie die Anfrage vor dem {date} direkt beim Hotel über eine vertrauenswürdige Kontaktadresse.',
+  fr: "Vérifiez la demande directement auprès de l’hôtel avant le {date} en utilisant des coordonnées fiables.",
+  es: 'Verifique la solicitud directamente con el hotel antes del {date} por un medio de confianza.',
+  it: 'Verifica la richiesta direttamente con l’hotel tramite un contatto affidabile entro il {date}.',
+  pt: 'Confirme o pedido diretamente com o hotel através de um contacto de confiança antes de {date}.',
 };
 const HOTEL_CANCELLED_REPLY: T = {
-  en: 'Dear Sir or Madam,\nI have received your notice that my reservation{refPart} has been cancelled by the hotel. Please confirm the refund and let me know if you need my bank details to send it. Please confirm in writing.\nKind regards',
-  de: 'Sehr geehrte Damen und Herren,\nich habe Ihre Mitteilung erhalten, dass meine Reservierung{refPart} vom Hotel storniert wurde. Bitte bestätigen Sie die Erstattung und teilen Sie mir mit, ob Sie dafür meine Bankverbindung benötigen. Bitte bestätigen Sie dies schriftlich.\nMit freundlichen Grüßen',
-  fr: "Madame, Monsieur,\nJ'ai bien reçu votre courrier m'informant que ma réservation{refPart} a été annulée par l'hôtel. Merci de me confirmer le remboursement et de m'indiquer si vous avez besoin de mes coordonnées bancaires pour l'effectuer. Merci de me confirmer par écrit.\nCordialement",
-  es: 'Estimados señores:\nHe recibido su aviso de que mi reserva{refPart} ha sido cancelada por el hotel. Les ruego que me confirmen el reembolso y me indiquen si necesitan mis datos bancarios para realizarlo. Les ruego confirmación por escrito.\nAtentamente',
-  it: "Gentili Signori,\nho ricevuto la vostra comunicazione che la mia prenotazione{refPart} è stata cancellata dall'hotel. Vi prego di confermare il rimborso e di farmi sapere se vi servono le mie coordinate bancarie per effettuarlo. Vi prego di confermare per iscritto.\nCordiali saluti",
-  pt: 'Exmos. Senhores,\nRecebi a vossa comunicação de que a minha reserva{refPart} foi cancelada pelo hotel. Agradeço que confirmem o reembolso e me indiquem se precisam dos meus dados bancários para o efetuar. Agradeço confirmação por escrito.\nCom os melhores cumprimentos',
+  en: 'Hello,\nThank you for the cancellation notice for my reservation{refPart}. Could you clarify whether any refund or charges apply?\nKind regards',
+  de: 'Guten Tag,\nvielen Dank für die Stornierungsmitteilung zu meiner Reservierung{refPart}. Können Sie mir mitteilen, ob ich eine Erstattung erhalte oder Gebühren anfallen?\nMit freundlichen Grüßen',
+  fr: 'Bonjour,\nMerci pour votre avis d’annulation de ma réservation{refPart}. Pourriez-vous me préciser si un remboursement ou des frais sont prévus ?\nCordialement',
+  es: 'Hola,\nGracias por el aviso de cancelación de mi reserva{refPart}. ¿Podrían aclararme si corresponde algún reembolso o cargo?\nUn saludo',
+  it: 'Buongiorno,\nGrazie per la comunicazione di cancellazione della mia prenotazione{refPart}. Potreste indicarmi se sono previsti rimborsi o addebiti?\nCordiali saluti',
+  pt: 'Olá,\nAgradeço o aviso de cancelamento da minha reserva{refPart}. Podem esclarecer se há algum reembolso ou encargo?\nCom os melhores cumprimentos',
 };
 
 /** Unknown type, but the letter is in the user's own language: no "ask someone who reads the language". */
@@ -293,8 +298,12 @@ export function formatMoney(amount: number, currency: string, lang: string): str
   }
 }
 
-export function nextActionText(type: DocType, lang: Lang, deadline: string | null, amount: { amount: number; currency: string } | null, docLang?: string | null, hotelCancelled = false): string {
-  const table = type === 'hotel_cancellation' && hotelCancelled ? HOTEL_CANCELLED_NEXT : (type === 'unknown' && docLang === lang ? UNKNOWN_OWN : NEXT[type]);
+export function nextActionText(type: DocType, lang: Lang, deadline: string | null, amount: { amount: number; currency: string } | null, docLang?: string | null, status: HotelStatus = 'active'): string {
+  if (type === 'hotel_cancellation' && status !== 'active') {
+    const notice = status === 'property' ? PROPERTY_CANCELLED : CANCELLATION_CONFIRMED;
+    return notice[lang] + (deadline ? ' ' + CHECK_REQUEST[lang].replace('{date}', formatDate(deadline, lang)) : '');
+  }
+  const table = type === 'unknown' && docLang === lang ? UNKNOWN_OWN : NEXT[type];
   const t = table[deadline ? 'withDate' : 'noDate'][lang];
   return (amount ? t : t.replace(/\s?\(\{amount\}\)/g, ''))
     .replace('{date}', deadline ? formatDate(deadline, lang) : '')
@@ -323,8 +332,8 @@ const REPLY_OWN: Partial<Record<DocType, T>> = {
 };
 
 /** ownLanguage: the letter is in the user's app language (no "cannot fully read it"). */
-export function replyText(type: DocType, lang: Lang, ref: string | null, ownLanguage = false, hotelCancelled = false): string {
-  if (type === 'hotel_cancellation' && hotelCancelled) return HOTEL_CANCELLED_REPLY[lang].replace('{refPart}', ref ? ` (${REF_WORD[lang]} ${ref})` : '');
+export function replyText(type: DocType, lang: Lang, ref: string | null, ownLanguage = false, status: HotelStatus = 'active'): string {
+  if (type === 'hotel_cancellation' && status !== 'active') return HOTEL_CANCELLED_REPLY[lang].replace('{refPart}', ref ? ` (${REF_WORD[lang]} ${ref})` : '');
   return ((ownLanguage && REPLY_OWN[type]) || REPLY[type])[lang].replace('{refPart}', ref ? ` (${REF_WORD[lang]} ${ref})` : '');
 }
 

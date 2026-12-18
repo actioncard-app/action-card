@@ -4,8 +4,8 @@
 // date have a variant without it for cards where no deadline was found.
 import type { ActionCard, DocType, Lang } from './types';
 import { LANGS } from './types';
-import { formatDate } from './templates';
-import { hotelCancelledByProperty } from './extract/hotel';
+import { CHECK_REQUEST, formatDate } from './templates';
+import { hotelStatus, requestsBankDetails } from './extract/hotel';
 
 type Six = readonly [string, string, string, string, string, string];
 interface Step { d?: Six; n: Six }
@@ -110,10 +110,18 @@ const STEPS: Record<DocType, Step[]> = {
 };
 
 const HOTEL_CANCELLED_STEPS: Step[] = [
-  { n: ['Check the letter: the hotel cancelled your stay, and see what refund it offers.', 'Prüfen Sie das Schreiben: Das Hotel hat Ihren Aufenthalt storniert. Sehen Sie nach, welche Erstattung angeboten wird.', "Vérifiez le courrier : l'hôtel a annulé votre séjour ; regardez quel remboursement il propose.", 'Compruebe la carta: el hotel ha cancelado su estancia; vea qué reembolso ofrece.', "Controlla la lettera: l'hotel ha cancellato il tuo soggiorno; guarda quale rimborso propone.", 'Verifique a carta: o hotel cancelou a sua estadia; veja que reembolso oferece.'] },
-  { d: ['Do what the letter asks to receive the refund (for example, confirm your bank details) before {date}.', 'Tun Sie vor dem {date}, was das Schreiben für die Erstattung verlangt (zum Beispiel Ihre Bankverbindung bestätigen).', 'Faites ce que demande le courrier pour recevoir le remboursement (par exemple, confirmer vos coordonnées bancaires) avant le {date}.', 'Haga lo que pide la carta para recibir el reembolso (por ejemplo, confirmar sus datos bancarios) antes del {date}.', 'Fai quanto chiede la lettera per ricevere il rimborso (per esempio, conferma le tue coordinate bancarie) entro il {date}.', 'Faça o que a carta pede para receber o reembolso (por exemplo, confirmar os seus dados bancários) antes de {date}.'],
-    n: ['Do what the letter asks to receive the refund (for example, confirm your bank details) by the date it gives.', 'Tun Sie bis zu dem genannten Datum, was das Schreiben für die Erstattung verlangt (zum Beispiel Ihre Bankverbindung bestätigen).', 'Faites ce que demande le courrier pour recevoir le remboursement (par exemple, confirmer vos coordonnées bancaires) avant la date indiquée.', 'Haga lo que pide la carta para recibir el reembolso (por ejemplo, confirmar sus datos bancarios) antes de la fecha indicada.', 'Fai quanto chiede la lettera per ricevere il rimborso (per esempio, conferma le tue coordinate bancarie) entro la data indicata.', 'Faça o que a carta pede para receber o reembolso (por exemplo, confirmar os seus dados bancários) até à data indicada.'] },
-  KEEP,
+  { n: ['Keep the cancellation notice.', 'Bewahren Sie die Stornierungsmitteilung auf.', 'Conservez l’avis d’annulation.', 'Guarde el aviso de cancelación.', 'Conserva la comunicazione di cancellazione.', 'Guarde o aviso de cancelamento.'] },
+  { n: ['Check for any refund or charges.', 'Prüfen Sie mögliche Erstattungen oder Gebühren.', 'Vérifiez les éventuels remboursements ou frais.', 'Compruebe si hay reembolsos o cargos.', 'Verifica eventuali rimborsi o addebiti.', 'Verifique se há reembolsos ou encargos.'] },
+  { n: ['If unsure, contact the hotel directly.', 'Bei Fragen wenden Sie sich direkt an das Hotel.', 'En cas de doute, contactez directement l’hôtel.', 'En caso de duda, contacte directamente con el hotel.', 'In caso di dubbi, contatta direttamente l’hotel.', 'Em caso de dúvida, contacte diretamente o hotel.'] },
+];
+
+const BANK_CHECK: Six = [
+  'Verify the request for bank details with the hotel using a trusted contact before sharing anything.',
+  'Prüfen Sie die Anfrage nach Ihrer Bankverbindung über eine vertrauenswürdige Kontaktadresse des Hotels, bevor Sie Daten weitergeben.',
+  'Avant de communiquer vos coordonnées bancaires, vérifiez la demande auprès de l’hôtel via un contact fiable.',
+  'Antes de facilitar sus datos bancarios, verifique la solicitud con el hotel por un medio de confianza.',
+  'Prima di fornire le tue coordinate bancarie, verifica la richiesta con l’hotel tramite un contatto affidabile.',
+  'Antes de fornecer os seus dados bancários, confirme o pedido com o hotel através de um contacto de confiança.',
 ];
 
 const IDX = Object.fromEntries(LANGS.map((l, i) => [l, i])) as Record<Lang, number>;
@@ -123,7 +131,13 @@ export function stepsFor(card: ActionCard): string[] {
   const L = card.userLanguage;
   const type = card.docType.value ?? 'unknown';
   const date = card.deadline.value ? formatDate(card.deadline.value, L) : null;
-  const list = type === 'hotel_cancellation' && hotelCancelledByProperty(card.ocrText) ? HOTEL_CANCELLED_STEPS : STEPS[type];
+  if (type === 'hotel_cancellation' && hotelStatus(card.ocrText) !== 'active') {
+    const steps = HOTEL_CANCELLED_STEPS.map(s => s.n[IDX[L]]);
+    if (requestsBankDetails(card.ocrText)) steps[2] = BANK_CHECK[IDX[L]];
+    else if (date) steps[2] = CHECK_REQUEST[L].replace('{date}', date);
+    return steps;
+  }
+  const list = STEPS[type];
   return list.map((s) => (date && s.d ? s.d[IDX[L]].split('{date}').join(date) : s.n[IDX[L]]));
 }
 /** Toggle a tick; returns the new card. */
