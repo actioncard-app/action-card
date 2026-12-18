@@ -3,7 +3,11 @@ import { isNative } from '../lib/native';
 import { VoicePanel } from './VoicePanel';
 import { DEFAULT_MODEL, type Settings } from '../lib/settings';
 import { LANGS, LANG_NAMES, EXTRA_LANGS, UI_LANGS, UI_LANG_NAMES, type Lang, type ReadLang, type UiLangCode } from '../lib/types';
-import { clearAll } from '../lib/db';
+import { clearAll, listCards } from '../lib/db';
+import { cancelCardReminders, cancelRenewalReminders } from '../lib/native';
+import { clearRenewals, loadRenewals } from '../lib/renewals';
+import type { AppLockConfig } from '../lib/applock';
+import { PrivacyLockPanel } from './LockScreen';
 import { IconGlobe, IconSpark, IconShield, IconInfo } from './Icons';
 import { useT } from '../lib/i18n';
 import { ProSection } from './ProPanel';
@@ -16,7 +20,7 @@ import { AI_ENABLED, aiAvailable } from '../lib/ai-flag';
 // iOS app opens them in Safari instead of navigating its own web view away.
 const SITE = 'https://actioncard-app.github.io/action-card/';
 
-export default function SettingsScreen({ settings, onChange, onShowIntro }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void }) {
+export default function SettingsScreen({ settings, onChange, onShowIntro, onLockChange, onLockNow }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void; onLockChange?: (cfg: AppLockConfig) => void; onLockNow?: () => void }) {
   const t = useT();
   const [key, setKey] = useState(settings.xaiKey);
   const [model, setModel] = useState(settings.xaiModel);
@@ -87,6 +91,8 @@ export default function SettingsScreen({ settings, onChange, onShowIntro }: { se
         {msg && <p className="small muted">{msg}</p>}
       </section>}
 
+      <PrivacyLockPanel userLanguage={settings.userLanguage} onLockChange={(cfg) => onLockChange?.(cfg)} onLockNow={() => onLockNow?.()} />
+
       <section className="panel">
         <div className="panel-head"><span className="panel-ic" aria-hidden><IconShield /></span><div className="panel-title">{t('privacy')}</div></div>
         <ul className="small">
@@ -99,7 +105,7 @@ export default function SettingsScreen({ settings, onChange, onShowIntro }: { se
         </ul>
         {confirmClear ? (
           <div className="row-btns">
-            <button className="btn small danger" onClick={async () => { await clearAll(); setConfirmClear(false); setMsg(t('all_deleted')); }}>{t('delete_all_yes')}</button>
+            <button className="btn small danger" onClick={async () => { const existingCards = await listCards().catch(() => []); await Promise.all(existingCards.map((c) => cancelCardReminders(c.id).catch(() => {}))); const existingRenewals = loadRenewals(); await Promise.all(existingRenewals.map((r) => cancelRenewalReminders(r.id).catch(() => {}))); clearRenewals(); await clearAll(); setConfirmClear(false); setMsg(t('all_deleted')); }}>{t('delete_all_yes')}</button>
             <button className="btn small ghost" onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
           </div>
         ) : (

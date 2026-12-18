@@ -37,6 +37,12 @@ export const DOC_TYPES = [
 ] as const;
 export type DocType = (typeof DOC_TYPES)[number];
 
+export const CARD_STATUSES = ['action_required', 'paid', 'replied', 'waiting', 'disputed', 'resolved'] as const;
+export type CardStatus = (typeof CARD_STATUSES)[number];
+
+export const REPLY_GOALS = ['default', 'more_time', 'dispute', 'installments', 'already_paid', 'refund_clarify'] as const;
+export type ReplyGoal = (typeof REPLY_GOALS)[number];
+
 export type Confidence = 'high' | 'medium' | 'low';
 
 /** Every extracted value carries the exact OCR snippet it came from and a confidence. */
@@ -101,6 +107,18 @@ export interface ActionCard {
   received?: { iso: string; country: string; postedIso: string | null };
   /** ticked steps of the checklist (indices into stepsFor(card)) */
   stepsDone?: number[];
+  /** Paperwork workflow status (v1.1). Absent on legacy cards -> defaults cleanly to 'action_required'. */
+  status?: CardStatus;
+  /** Optional custom title (used for manual obligations or user-labeled items). */
+  title?: string;
+  /** Optional sender / organization name. */
+  sender?: string;
+  /** Guided reply tracking (v1.1): selected goal, when the user marked it replied, and optional follow-up date. */
+  replyGoal?: ReplyGoal;
+  repliedAt?: number;
+  followUpIso?: string | null;
+  /** True when added manually from the Paperwork Dashboard without a photo scan. */
+  manual?: boolean;
 }
 
 export interface SavedCard {

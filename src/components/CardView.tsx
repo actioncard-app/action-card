@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
-import type { ActionCard, DocType, Lang, Money } from '../lib/types';
-import { DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
+import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
+import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
 import { DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatDateShort, formatMoney, formatAmount, typeLabelUi } from '../lib/templates';
 import { calcText } from '../lib/extract/relative';
 import { daysUntil, regenerateActions, statedAmount } from '../lib/extract';
@@ -18,7 +18,10 @@ import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited } from '../lib/limits';
-import { addToCalendarNative, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, tapFeedback } from '../lib/native';
+import { addToCalendarNative, cancelCardReminders, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
+import { cardStatus, isCardDone } from '../lib/saved';
+import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
+import { statusLabel, tv11 } from '../lib/v11-copy';
 import { CheckBox, DirectionLine, DIR_KEY, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
 import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
@@ -67,6 +70,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [remind, setRemind] = useState<string | null>(null);
+  const [askFollowUp, setAskFollowUp] = useState(false);
   // one object URL per page photo (page 1 = photo, then morePhotos)
   const [photoUrls] = useState(() => [photo, ...(morePhotos ?? [])].filter((b): b is Blob => !!b).map((b) => URL.createObjectURL(b)));
   // data URLs of every page for the PDF, prepared in advance so the PDF tap keeps its user gesture on iOS
@@ -83,7 +87,45 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   // warm the PDF chunk so the tap on "PDF" can open the share sheet immediately (iOS needs the user gesture)
   useEffect(() => { loadPdf().catch(() => {}); }, []);
 
-  const edit = (patch: Partial<ActionCard>) => onChange(regenerateActions({ ...card, ...patch }));
+  const edit = (patch: Partial<ActionCard>) => {
+    if (patch.deadline && patch.deadline.value !== card.deadline.value) {
+      cancelCardReminders(card.id).catch(() => {});
+    }
+    onChange(regenerateActions({ ...card, ...patch }));
+  };
+  const setStatus = (st: CardStatus) => {
+    const next: ActionCard = { ...card, status: st };
+    if (isCardDone(next)) cancelCardReminders(card.id).catch(() => {});
+    (onSteps ?? onChange)(next);
+    tapFeedback();
+  };
+  const pickGoal = (goal: ReplyGoal) => {
+    const built = buildGoalReply(card, goal, ul);
+    onChange({ ...card, replyGoal: goal, reply: { ...built, edited: goal !== 'default' } });
+  };
+  const markReplied = () => {
+    const next: ActionCard = { ...card, status: 'replied', repliedAt: Date.now() };
+    (onSteps ?? onChange)(next);
+    setAskFollowUp(true);
+    tapFeedback();
+  };
+  const setFollowUp = async (days: number | null) => {
+    setAskFollowUp(false);
+    if (!days) {
+      (onSteps ?? onChange)({ ...card, status: 'replied', followUpIso: null });
+      return;
+    }
+    const iso = followUpDateIso(days);
+    const next: ActionCard = { ...card, status: 'waiting', followUpIso: iso };
+    (onSteps ?? onChange)(next);
+    await scheduleFollowUpReminder(
+      card.id,
+      iso,
+      card.title || DOC_TYPE_LABEL[type][L],
+      tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) }),
+    ).catch(() => 0);
+    setRemind(tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) }));
+  };
   const copy = async (k: string, t: string) => {
     try { await navigator.clipboard.writeText(t); setCopied(k); setTimeout(() => setCopied(null), 1500); } catch { /* clipboard blocked */ }
   };
@@ -124,6 +166,22 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           <div className="field-label light"><span className="field-ic" aria-hidden><IconArrow size={16} /></span>{t('next_action')}</div>
           <EditableText value={card.nextAction.text} onSave={(x) => onChange({ ...card, nextAction: { text: x, edited: true } })} className="next-text" />
         </section>
+        <div className="status-strip" data-testid="card-status-strip">
+          <span className="small muted">{tv11(ul, 'status_label')}:</span>
+          <div className="chip-row">
+            {CARD_STATUSES.map((st) => (
+              <button
+                key={st}
+                type="button"
+                className={`pill-btn st-${st} ${cardStatus(card) === st ? 'active' : ''}`}
+                onClick={() => setStatus(st)}
+                data-testid={`status-btn-${st}`}
+              >
+                {statusLabel(st, ul)}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="todo-actions">
           {card.deadline.value && <button className="btn small secondary" onClick={async () => { if (!isNative()) return downloadIcs(card, DOC_TYPE_LABEL[type][L], t); const custom = pro.reminderDays.join() !== '3,0'; const n = await scheduleDeadlineReminders(card, DOC_TYPE_LABEL[type][L], t('rem_soon', { date: formatDate(card.deadline.value!, L) }), t('rem_today'), pro.reminderDays); setRemind(n > 0 ? t(custom ? 'rem_set_custom' : 'rem_set', { n }) : t('rem_none')); tapFeedback(); }} data-testid="remind-btn"><IconCalendar size={18} /> {t('remind_me')}</button>}
           {card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
@@ -242,8 +300,43 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
 
       {!limited && <section className="reply" data-testid="reply">
         <div className="field-label">{t('draft_reply', { lang: LANG_NAMES[card.reply.docLang] })}</div>
+        <div className="reply-goals" data-testid="reply-goals">
+          <span className="small muted">{tv11(ul, 'reply_goal_label')}:</span>
+          <div className="chip-row">
+            {REPLY_GOAL_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`pill-btn ${(card.replyGoal ?? 'default') === opt.id ? 'active' : ''}`}
+                onClick={() => pickGoal(opt.id)}
+                data-testid={`reply-goal-${opt.id}`}
+              >
+                {replyGoalLabel(opt.id, ul)}
+              </button>
+            ))}
+          </div>
+        </div>
         <EditableText value={card.reply.docText} onSave={(x) => onChange({ ...card, reply: { ...card.reply, docText: x, edited: true } })} className="reply-text" testid="reply-doc" />
-        <button className="btn small secondary" onClick={() => copy('doc', card.reply.docText)}>{copied === 'doc' ? t('copied') : t('copy_lang', { lang: LANG_NAMES[card.reply.docLang] })}</button>
+        <div className="row-btns">
+          <button className="btn small secondary" onClick={() => copy('doc', card.reply.docText)}>{copied === 'doc' ? t('copied') : t('copy_lang', { lang: LANG_NAMES[card.reply.docLang] })}</button>
+          <button className="btn small ghost" onClick={markReplied} data-testid="mark-replied-btn"><IconCheck size={16} /> {tv11(ul, 'mark_replied')}</button>
+        </div>
+        {card.repliedAt && (
+          <p className="small muted" style={{ margin: '8px 0 0' }} data-testid="replied-log">
+            {tv11(ul, 'replied_on', { date: formatDateShort(new Date(card.repliedAt - new Date(card.repliedAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10), ul) })}
+            {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
+          </p>
+        )}
+        {askFollowUp && (
+          <div className="followup-box" data-testid="followup-box">
+            <span className="small">{tv11(ul, 'followup_prompt')}</span>
+            <div className="row-btns" style={{ marginTop: 6 }}>
+              <button type="button" className="btn tiny primary" onClick={() => setFollowUp(7)} data-testid="followup-7">{tv11(ul, 'followup_7')}</button>
+              <button type="button" className="btn tiny secondary" onClick={() => setFollowUp(14)} data-testid="followup-14">{tv11(ul, 'followup_14')}</button>
+              <button type="button" className="btn tiny ghost" onClick={() => setFollowUp(null)} data-testid="followup-none">{tv11(ul, 'followup_none')}</button>
+            </div>
+          </div>
+        )}
         {card.reply.docLang !== L && (
           <>
             <div className="field-label" style={{ marginTop: 14 }}>{t('same_reply', { lang: LANG_NAMES[L] })}</div>

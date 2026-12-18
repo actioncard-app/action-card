@@ -421,3 +421,54 @@ code { font-family: var(--mono); font-size: 18px; letter-spacing: .01em; }
 .pro-teaser { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .pro-teaser p { margin: 0; }
 .home-links { text-align: center; margin-top: 18px; } .home-links a { color: inherit; }
+
+/* ---- v1.1 Offline Pro: Paperwork Dashboard, Statuses, Renewals, Guided Reply Goals, Privacy Lock ---- */
+.saved-head-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 6px; }
+.saved-head-row h2 { margin: 0; }
+.seg-tabs { display: inline-flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: 999px; padding: 3px; gap: 2px; }
+.seg-btn { border: 0; background: transparent; color: var(--muted); font: inherit; font-size: .85rem; font-weight: 600; padding: 8px 14px; min-height: 44px; min-width: 44px; border-radius: 999px; cursor: pointer; }
+.seg-btn.active { background: var(--primary); color: var(--primary-ink); }
+
+.dash-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0 12px; }
+.dash-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: var(--radius-sm); border: 1.5px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; text-align: left; font: inherit; box-shadow: var(--shadow-sm); }
+.dash-tile.active { border-color: var(--primary); background: var(--primary-soft); }
+.dash-tile.has-overdue { border-color: var(--danger); }
+.dash-num { font-size: 1.35rem; font-weight: 800; line-height: 1.1; }
+.dash-lbl { font-size: .78rem; color: var(--muted); font-weight: 600; }
+.dash-over { font-size: .72rem; font-weight: 700; color: var(--danger); margin-top: 2px; }
+
+.search-bar { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0 10px; margin: 8px 0 12px; min-height: 44px; }
+.search-bar input { flex: 1; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: .92rem; outline: none; min-width: 0; min-height: 44px; }
+.search-ic { color: var(--muted); display: inline-flex; }
+
+.hist-title-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.status-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: .72rem; font-weight: 700; letter-spacing: .01em; }
+.status-badge.st-action_required { background: var(--med-soft); color: var(--med); }
+.status-badge.st-disputed { background: var(--danger-soft); color: var(--danger); }
+.status-badge.st-waiting, .status-badge.st-replied { background: var(--edit-soft); color: var(--edit); }
+.status-badge.st-paid, .status-badge.st-resolved { background: var(--high-soft); color: var(--high); }
+.status-badge.st-cat { background: var(--primary-soft); color: var(--primary); }
+
+.status-strip { margin: 10px 0 6px; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pill-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 8px 12px; min-height: 44px; min-width: 44px; font: inherit; font-size: .82rem; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.pill-btn.active { background: var(--primary); color: var(--primary-ink); border-color: var(--primary); }
+
+.reply-goals { margin: 8px 0 10px; }
+.followup-box { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
+
+.v11-form { margin: 10px 0 14px; }
+.v11-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.v11-field { display: flex; flex-direction: column; gap: 4px; }
+.v11-field input, .v11-field select { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: .92rem; }
+.inline-pair { display: flex; gap: 6px; }
+
+.renewals-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.renewal-card { list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; box-shadow: var(--shadow-sm); }
+.renewal-dates { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
+
+.toggle-row { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.lock-overlay { position: fixed; inset: 0; z-index: 9999; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.lock-card { width: 100%; max-width: 340px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 20px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+.lock-ic { width: 52px; height: 52px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: flex; align-items: center; justify-content: center; }
+.lock-input { width: 180px; text-align: center; letter-spacing: .35em; font-size: 1.5rem; font-weight: 700; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2); color: var(--ink); }

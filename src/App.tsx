@@ -11,14 +11,16 @@ import type { OcrProgress } from './lib/ocr';
 const loadOcr = () => import('./lib/ocr');
 import { extractRules } from './lib/extract';
 import { combinePages, combinedConfidence } from './lib/pages';
-import { isNative } from './lib/native';
+import { cancelCardReminders, isNative } from './lib/native';
 import { loadBitmap, drawScaled, canvasToBlob, normalizeImage, ImageOpenError } from './lib/image';
 import { deleteCard, listCards, saveCard } from './lib/db';
-import { canSaveAnother, canScan, coreLimited, countScan, FREE_SAVED_LETTERS } from './lib/limits';
+import { canSaveAnother, canScan, coreLimited, countScan, FREE_SAVED_LETTERS, shouldCountScan } from './lib/limits';
 import CaptureScreen from './components/CaptureScreen';
 import CardView from './components/CardView';
 import HistoryScreen from './components/HistoryScreen';
 import SettingsScreen from './components/SettingsScreen';
+import { LockScreen } from './components/LockScreen';
+import { loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
 import { Paywall, ProCtx, reminderDaysFor, SaveLimitDialog } from './components/ProPanel';
 import { proOwnedCached, refreshPro } from './lib/pro';
 import { rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
@@ -51,6 +53,22 @@ export default function App() {
   // free Core limits: paywall with the scan-limit notice, or the save-limit choice (replace / Pro)
   const [limitWall, setLimitWall] = useState<'scans' | null>(null);
   const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: () => void } | null>(null);
+  const [lockCfg, setLockCfg] = useState<AppLockConfig>(() => loadAppLock());
+  const [locked, setLocked] = useState<boolean>(() => loadAppLock().enabled);
+  const hiddenAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAtRef.current = Date.now();
+      } else if (document.visibilityState === 'visible') {
+        if (shouldRelockAfterBackground(lockCfg, hiddenAtRef.current, Date.now())) setLocked(true);
+        hiddenAtRef.current = null;
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, [lockCfg]);
 
   useEffect(() => {
     const up = () => setOnline(navigator.onLine);
@@ -202,7 +220,7 @@ export default function App() {
       card = await finish(card, conf);
       if (note) card = { ...card, modeNote: [note, card.modeNote].filter(Boolean).join(' ') };
       setCurrent({ card, thumbnail: thumb, photo: photos[0], morePhotos: photos.length > 1 ? photos.slice(1) : undefined, saved: false });
-      if (!sample && limited) countScan();
+      if (!sample && limited && shouldCountScan(card.ocrText)) countScan();
     } catch (e) {
       console.error(e);
       setError(t('err_pdf', { msg: (e as Error).message }));
@@ -233,7 +251,7 @@ export default function App() {
       card.pages = [{ text: ocr.text, confidence: ocr.confidence }];
       if (qr) card.payQr = qr;
       setCurrent({ card: await finish(card, ocr.confidence), thumbnail: thumb, photo, saved: false });
-      if (!sample && limited) countScan(); // counted only once a card was made
+      if (!sample && limited && shouldCountScan(card.ocrText)) countScan(); // counted only once readable text was extracted
     });
   }
 
@@ -327,6 +345,7 @@ export default function App() {
         onClose={() => { saveAsk.resolve(); setSaveAsk(null); }} />}
       {ask?.kind === 'send' && <SendPreview text={ask.text} items={ask.items} onSend={() => answer(true)} onCancel={() => answer(false)} />}
     </div>
+    {lockCfg.enabled && locked && <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} />}
     </ProCtx.Provider></UiLang.Provider>
   );
 }

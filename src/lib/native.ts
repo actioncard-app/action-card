@@ -1,9 +1,36 @@
 // Native (iOS app via Capacitor) features. The web/PWA build is unchanged: every function checks isNative() first
 // and the plugin code is only imported (dynamic import) inside the native app. Everything stays on the device.
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { ActionCard } from './types';
 
 export const isNative = (): boolean => Capacitor.isNativePlatform();
+
+/** Minimal LocalNotifications adapter so reminder scheduling & cancellation can also be verified in unit tests. */
+export interface NotifDriver {
+  checkPermissions(): Promise<{ display: string }>;
+  requestPermissions(): Promise<{ display: string }>;
+  cancel(opts: { notifications: { id: number }[] }): Promise<unknown>;
+  schedule(opts: { notifications: { id: number; title: string; body: string; schedule: { at: Date; allowWhileIdle?: boolean } }[] }): Promise<unknown>;
+}
+
+let customNotifDriver: NotifDriver | null = null;
+/** For unit tests only: inject a mock notification driver (pass null to restore). */
+export function setNotifDriverForTests(driver: NotifDriver | null) { customNotifDriver = driver; }
+
+async function getNotifDriver(): Promise<NotifDriver | null> {
+  if (customNotifDriver) return customNotifDriver;
+  if (!isNative()) return null;
+  const { LocalNotifications } = await import('@capacitor/local-notifications');
+  return LocalNotifications as unknown as NotifDriver;
+}
+
+/** Deterministic positive 32-bit notification IDs for any key (card id, followup:<id>, renewal:<id>). */
+export function notifIdsForKey(key: string, slots = 6): number[] {
+  const base = (Math.abs([...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)) % 100_000_000) * 10;
+  return Array.from({ length: slots }, (_, i) => base + i + 1);
+}
+
+const notifId = (card: ActionCard, k: number) => notifIdsForKey(card.id, 6)[k - 1];
 
 /** Native camera (the photo library goes through the web view's own picker). Returns null if the user cancels. */
 export async function nativePhoto(from: 'camera'): Promise<File | null> {
@@ -19,23 +46,111 @@ export async function nativePhoto(from: 'camera'): Promise<File | null> {
   }
 }
 
-const notifId = (card: ActionCard, k: number) => (Math.abs([...card.id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)) % 1_000_000) * 10 + k;
-
 /** On-device reminders for the deadline: by default 3 days before and on the day (Pro: own schedule), at 09:00 local time. No server involved.
- *  Returns how many were scheduled (0 if permission was refused or both times are in the past). */
-export async function scheduleDeadlineReminders(card: ActionCard, title: string, body: string, bodyToday: string, daysBefore: readonly number[] = [3, 0]): Promise<number> {
+ *  Returns how many were scheduled (0 if permission was refused or all times are in the past). */
+export async function scheduleDeadlineReminders(card: ActionCard, title: string, body: string, bodyToday: string, daysBefore: readonly number[] = [3, 0], now = Date.now()): Promise<number> {
   if (!card.deadline.value) return 0;
-  const { LocalNotifications } = await import('@capacitor/local-notifications');
-  let perm = await LocalNotifications.checkPermissions();
-  if (perm.display !== 'granted') perm = await LocalNotifications.requestPermissions();
+  const driver = await getNotifDriver();
+  if (!driver) return 0;
+  let perm = await driver.checkPermissions();
+  if (perm.display !== 'granted') perm = await driver.requestPermissions();
   if (perm.display !== 'granted') return 0;
   const [y, m, d] = card.deadline.value.split('-').map(Number);
-  const at = (daysBefore: number) => new Date(y, m - 1, d - daysBefore, 9, 0, 0);
-  const list = daysBefore.slice(0, 5).map((n, i) => ({ k: i + 1, when: at(n), body: n === 0 ? bodyToday : body })).filter((x) => x.when.getTime() > Date.now());
-  await LocalNotifications.cancel({ notifications: [1, 2, 3, 4, 5].map((k) => ({ id: notifId(card, k) })) }).catch(() => {});
+  const at = (n: number) => new Date(y, m - 1, d - n, 9, 0, 0);
+  const list = daysBefore.slice(0, 6).map((n, i) => ({ k: i + 1, when: at(n), body: n === 0 ? bodyToday : body })).filter((x) => x.when.getTime() > now);
+  await driver.cancel({ notifications: notifIdsForKey(card.id, 6).map((id) => ({ id })) }).catch(() => {});
   if (!list.length) return 0;
-  await LocalNotifications.schedule({ notifications: list.map((x) => ({ id: notifId(card, x.k), title, body: x.body, schedule: { at: x.when, allowWhileIdle: true } })) });
+  await driver.schedule({ notifications: list.map((x) => ({ id: notifId(card, x.k), title, body: x.body, schedule: { at: x.when, allowWhileIdle: true } })) });
   return list.length;
+}
+
+/** Cancel all previously scheduled deadline and follow-up notifications for a card (call on delete, deadline edit, or paid/resolved). */
+export async function cancelCardReminders(cardId: string): Promise<void> {
+  const driver = await getNotifDriver();
+  if (!driver) return;
+  const ids = [...notifIdsForKey(cardId, 6), ...notifIdsForKey(`followup:${cardId}`, 2)];
+  await driver.cancel({ notifications: ids.map((id) => ({ id })) }).catch(() => {});
+}
+
+/** Schedule a single follow-up reminder (at 09:00 local time on iso) after marking a letter as replied. */
+export async function scheduleFollowUpReminder(cardId: string, iso: string, title: string, body: string, now = Date.now()): Promise<number> {
+  if (!iso) return 0;
+  const driver = await getNotifDriver();
+  if (!driver) return 0;
+  let perm = await driver.checkPermissions();
+  if (perm.display !== 'granted') perm = await driver.requestPermissions();
+  if (perm.display !== 'granted') return 0;
+  const [y, m, d] = iso.split('-').map(Number);
+  const when = new Date(y, m - 1, d, 9, 0, 0);
+  const ids = notifIdsForKey(`followup:${cardId}`, 2);
+  await driver.cancel({ notifications: ids.map((id) => ({ id })) }).catch(() => {});
+  if (when.getTime() <= now) return 0;
+  await driver.schedule({ notifications: [{ id: ids[0], title, body, schedule: { at: when, allowWhileIdle: true } }] });
+  return 1;
+}
+
+/** Schedule multi-stage reminders (e.g. 180, 90, 60, 30, 14, 7 days before targetIso) for a renewal/expiry item. */
+export async function scheduleRenewalReminders(
+  renewalId: string,
+  targetIso: string,
+  reminderDays: readonly number[],
+  title: string,
+  bodyForDays: (days: number) => string,
+  now = Date.now(),
+): Promise<number> {
+  if (!targetIso) return 0;
+  const driver = await getNotifDriver();
+  if (!driver) return 0;
+  let perm = await driver.checkPermissions();
+  if (perm.display !== 'granted') perm = await driver.requestPermissions();
+  if (perm.display !== 'granted') return 0;
+  const [y, m, d] = targetIso.split('-').map(Number);
+  const ids = notifIdsForKey(`renewal:${renewalId}`, 8);
+  await driver.cancel({ notifications: ids.map((id) => ({ id })) }).catch(() => {});
+  const stages = [...new Set(reminderDays)].sort((a, b) => b - a).slice(0, 8);
+  const list = stages
+    .map((days, i) => ({ id: ids[i], when: new Date(y, m - 1, d - days, 9, 0, 0), body: bodyForDays(days) }))
+    .filter((x) => x.when.getTime() > now);
+  if (!list.length) return 0;
+  await driver.schedule({ notifications: list.map((x) => ({ id: x.id, title, body: x.body, schedule: { at: x.when, allowWhileIdle: true } })) });
+  return list.length;
+}
+
+/** Cancel all scheduled notifications for a renewal/expiry item. */
+export async function cancelRenewalReminders(renewalId: string): Promise<void> {
+  const driver = await getNotifDriver();
+  if (!driver) return;
+  const ids = notifIdsForKey(`renewal:${renewalId}`, 8);
+  await driver.cancel({ notifications: ids.map((id) => ({ id })) }).catch(() => {});
+}
+
+// ---- Optional native Face ID / Touch ID bridge hook (iOS LocalAuthentication plugin) ----
+interface BiometricAuthPlugin {
+  isAvailable(): Promise<{ available: boolean; biometryType?: 'faceId' | 'touchId' | 'none' }>;
+  authenticate(opts: { reason: string }): Promise<{ verified: boolean }>;
+}
+const BiometricAuth = registerPlugin<BiometricAuthPlugin>('BiometricAuth');
+
+export async function checkBiometricAvailable(): Promise<{ available: boolean; biometryType: 'faceId' | 'touchId' | 'none' }> {
+  if (!isNative() || !Capacitor.isPluginAvailable('BiometricAuth')) {
+    return { available: false, biometryType: 'none' };
+  }
+  try {
+    const res = await BiometricAuth.isAvailable();
+    return { available: !!res?.available, biometryType: res?.biometryType ?? 'none' };
+  } catch {
+    return { available: false, biometryType: 'none' };
+  }
+}
+
+export async function tryBiometricUnlock(reason: string): Promise<boolean> {
+  if (!isNative() || !Capacitor.isPluginAvailable('BiometricAuth')) return false;
+  try {
+    const res = await BiometricAuth.authenticate({ reason });
+    return !!res?.verified;
+  } catch {
+    return false;
+  }
 }
 
 export async function nativeShareText(title: string, text: string): Promise<'shared' | 'failed'> {

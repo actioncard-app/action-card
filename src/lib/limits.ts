@@ -1,27 +1,25 @@
-// Free Core limits (Benji, 3 Nov 2026; was 2 per calendar month): 4 scans per 30-day period (photo or PDF; the built-in
-// sample letter does not count) and 1 saved letter. LetterScan Pro removes both.
-// Reset rule: a 30-day period starts with the first scan made while no period is running; all 4 free scans come back
-// together exactly 30 days after that first scan (shown to the user as "Resets on <date>"). The counter lives on this
-// device only (localStorage), so reinstalling the app resets it; that was accepted.
-// When the build has Pro switched off (VITE_PRO_ENABLED not 'true') nothing is limited: nobody is gated without a way
-// to buy Pro.
+// Free Core limits (active only in builds where PRO_ENABLED is true and the user does not own Pro).
+// Everything stays on the device: the scan counter is one small localStorage record, never sent anywhere.
 import { PRO_ENABLED } from './pro';
 
 export const FREE_SCANS = 4;
-/** @deprecated name kept for callers; the limit is per 30-day period, not per month. */
-export const FREE_SCANS_PER_MONTH = FREE_SCANS;
 export const FREE_PERIOD_DAYS = 30;
 export const FREE_SAVED_LETTERS = 1;
+export const FREE_RENEWALS = 1;
+
 const KEY = 'letterscan.scans.v2';
 const DAY = 86_400_000;
 
-/** Core limits apply: Pro exists in this build and is not owned. */
+export interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
+const store = (): Store | null => { try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; } };
+
+/** Are Core limits active right now? False on the web demo (PRO_ENABLED=false) and for Pro owners. */
 export const coreLimited = (owned: boolean, proEnabled = PRO_ENABLED) => proEnabled && !owned;
 
-interface Store { getItem(k: string): string | null; setItem(k: string, v: string): void }
-const store = (): Store | null => { try { return localStorage; } catch { return null; } };
+/** Only count a scan against the free quota when OCR/PDF extraction actually recognized readable text. */
+export const shouldCountScan = (ocrText: string | null | undefined): boolean =>
+  typeof ocrText === 'string' && ocrText.replace(/\s+/g, '').length > 0;
 
-/** The running period, or null when none is running (never scanned, or 30 days have passed). */
 function period(now: Date, s: Store | null): { start: number; n: number } | null {
   try {
     const v = JSON.parse(s?.getItem(KEY) ?? 'null') as { start?: number; n?: number } | null;
@@ -54,3 +52,7 @@ export function countScan(now = new Date(), s: Store | null = store()): number {
 /** Saving one more letter is allowed (Pro, Pro off, or fewer than the free number saved). */
 export const canSaveAnother = (owned: boolean, savedCount: number, proEnabled = PRO_ENABLED) =>
   !coreLimited(owned, proEnabled) || savedCount < FREE_SAVED_LETTERS;
+
+/** Adding one more renewal/expiry item is allowed (Pro, Pro off, or fewer than the free number). Existing items are always readable/editable. */
+export const canAddRenewal = (owned: boolean, renewalCount: number, proEnabled = PRO_ENABLED) =>
+  !coreLimited(owned, proEnabled) || renewalCount < FREE_RENEWALS;
