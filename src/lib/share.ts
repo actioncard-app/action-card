@@ -4,9 +4,9 @@ import { stepsFor } from './steps';
 import type { ActionCard } from './types';
 import { makeT, type TFn } from './i18n';
 
-const icsEscape = (t: string) => t.replace(/\\/g, '\\\\').replace(/[,;]/g, (m) => '\\' + m).replace(/\r?\n/g, '\\n');
+export const icsEscape = (t: string) => t.replace(/\\/g, '\\\\').replace(/[,;]/g, (m) => '\\' + m).replace(/\r\n?|\n/g, '\\n');
 // RFC 5545: content lines longer than 75 octets are folded (CRLF + one space).
-function fold(line: string): string {
+export function fold(line: string): string {
   const out: string[] = [];
   let cur = '', bytes = 0;
   for (const ch of line) {

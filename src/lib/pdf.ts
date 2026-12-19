@@ -1,3 +1,6 @@
+import { isCardDone, cardStatus } from './saved';
+import { statusLabel, tv11, renewalCategoryLabel } from './v11-copy';
+import type { RenewalItem } from './renewals';
 import { jsPDF } from 'jspdf';
 import { aiAvailable } from './ai-flag';
 import { isNative } from './native';
@@ -40,7 +43,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   if (L !== 'en') text(DISCLAIMER.en, 8.5, 'normal', [110, 70, 0]);
   y += 4;
 
-  if (thumbnail) {
+  if (thumbnail && !card.manual) {
     try { doc.addImage(thumbnail, 'JPEG', W - M - 40, y, 40, 40 * 1.3); } catch { /* ignore */ }
   }
   const field = (label: string, f: Field<unknown>, shown: string) => {
@@ -58,7 +61,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   const dlLabel = t(card.deadline.kind === 'expiry' ? 'expiry' : card.deadline.kind === 'appointment' ? 'appointment' : 'deadline');
   const days = card.deadline.value ? daysUntil(card.deadline.value) : 0;
   const today = new Date().toLocaleDateString(ul);
-  field(dlLabel, card.deadline.calc && !card.deadline.edited ? { ...card.deadline, snippet: null } : card.deadline, card.deadline.value ? `${formatDate(card.deadline.value, L)} (${days >= 0 ? t('pdf_days_left', { n: days, date: today }) : t('pdf_days_ago', { n: -days, date: today })})` : '');
+  field(dlLabel, card.deadline.calc && !card.deadline.edited ? { ...card.deadline, snippet: null } : card.deadline, card.deadline.value ? isCardDone(card) ? formatDate(card.deadline.value, L) + ' · ' + statusLabel(cardStatus(card), ul) : `${formatDate(card.deadline.value, L)} (${days >= 0 ? t('pdf_days_left', { n: days, date: today }) : t('pdf_days_ago', { n: -days, date: today })})` : '');
   if (card.deadline.calc && !card.deadline.edited) {
     const c = card.deadline.calc;
     text(`${t('rule_in_doc')} "${c.ruleSnippet}"`, 8.5, 'italic', [60, 60, 60]);
@@ -139,7 +142,7 @@ export async function exportPdf(card: ActionCard, thumbnail?: string, ul: Lang =
 
 /** Pro: several cards in one PDF. Cover page lists every card (type, deadline, amount) sorted by deadline (cards
  *  without a deadline last); then each card exactly as its own PDF (same code as cardToPdf, thumbnail, no page photos). */
-export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date()): jsPDF {
+export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date(), renewals: RenewalItem[] = []): jsPDF {
   const t = makeT(ul);
   const sorted = [...cards].sort((a, b) => {
     const x = a.card.deadline.value, y = b.card.deadline.value;
@@ -170,12 +173,30 @@ export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date()
     doc.text(c.amount.value ? formatAmount(c.amount.value, L) : '-', cols[2], y);
     y += 7;
   });
+  if (renewals.length) {
+    doc.addPage();
+    y = 22;
+    doc.setFontSize(16).text(tv11(ul, 'renewals_title'), M, y);
+    y += 10;
+    doc.setFontSize(11);
+    for (const r of renewals) {
+      const lines = [r.title, renewalCategoryLabel(r.category, ul), r.issuer, r.documentNumber,
+        tv11(ul, 'renewal_actby') + ' ' + r.actByDate, tv11(ul, 'renewal_expiry') + ' ' + r.expiryDate,
+        r.status, r.notes].filter(Boolean).join('\n');
+      for (const line of doc.splitTextToSize(lines, W - 2 * M)) {
+        if (y > 280) { doc.addPage(); y = 20; }
+        doc.text(line, M, y);
+        y += 6;
+      }
+      y += 5;
+    }
+  }
   for (const s of sorted) cardToPdf(s.card, s.thumbnail || undefined, ul, [], doc);
   return doc;
 }
 
-export async function exportBundlePdf(cards: SavedCard[], ul: Lang = 'en') {
-  const doc = cardsToPdf(cards, ul);
+export async function exportBundlePdf(cards: SavedCard[], ul: Lang = 'en', renewals: RenewalItem[] = []) {
+  const doc = cardsToPdf(cards, ul, new Date(), renewals);
   const d = new Date(); const day = new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const { deliverFile } = await import('./backup');
   return deliverFile(doc.output('blob'), `LetterScan-cards-${day}.pdf`);

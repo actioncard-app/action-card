@@ -4,7 +4,7 @@ import { CARD_STATUSES, DOC_TYPES, type CardStatus, type DocType, type SavedCard
 import { listCards, deleteCard, saveCard } from '../lib/db';
 import { typeLabelUi, formatDateShort, formatAmount } from '../lib/templates';
 import { daysUntil } from '../lib/extract';
-import { cardStatus, createManualSavedCard, dashboardGroups, filterCards, groupCards, isCardDone, type DashboardFilter } from '../lib/saved';
+import { actionDate, parseManualAmount, cardStatus, createManualSavedCard, dashboardGroups, filterCards, groupCards, isCardDone, type DashboardFilter } from '../lib/saved';
 import { canSaveAnother, coreLimited } from '../lib/limits';
 import { statusLabel, tv11 } from '../lib/v11-copy';
 import { countdown } from './CardView';
@@ -31,6 +31,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
   const [wall, setWall] = useState(false);
 
   // manual obligation form state
+  const [manualError, setManualError] = useState('');
   const [mTitle, setMTitle] = useState('');
   const [mSender, setMSender] = useState('');
   const [mType, setMType] = useState<DocType>('utility_bill');
@@ -61,7 +62,10 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
       setWall(true);
       return;
     }
-    const amt = mAmount.trim() ? Number(mAmount.replace(',', '.')) : null;
+    const amt = parseManualAmount(mAmount);
+    if (mAmount.trim() && !amt) return setManualError('Enter a positive amount, such as 1,234.56 or 1.234,56.');
+    if (amt && (!/^[A-Z]{3}$/.test(mCurrency) || (Intl.supportedValuesOf && !Intl.supportedValuesOf('currency').includes(mCurrency)))) return setManualError('Enter a three-letter currency code.');
+    setManualError('');
     const item = createManualSavedCard({
       title: mTitle,
       sender: mSender,
@@ -74,22 +78,23 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
       notes: mNotes,
       userLanguage,
     });
-    await saveCard(item);
+    try { await saveCard(item); } catch { setManualError('Could not save this card. Check storage.'); return; }
     setMTitle(''); setMSender(''); setMDeadline(''); setMAmount(''); setMRef(''); setMNotes(''); setMStatus('action_required');
     setShowManual(false);
     refresh();
   };
 
   const handleDelete = async (id: string) => {
-    await cancelCardReminders(id).catch(() => {});
     await deleteCard(id);
+    await cancelCardReminders(id).catch(() => alert('Could not cancel reminders.'));
     setConfirm(null);
     refresh();
   };
 
   if (!cards) return <div className="history screen"><h2>{t('saved_cards')}</h2><div className="sk sk-block" aria-label={t('loading')} /></div>;
 
-  const dash = dashboardGroups(cards);
+  const dash = dashboardGroups(filterCards(cards, 'all', query, userLanguage));
+  const waitingOverdue = groupCards(dash.waiting).overdue.length;
   const visible = filterCards(cards, filter, query, userLanguage);
   const g = groupCards(visible);
 
@@ -149,6 +154,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
               >
                 <span className="dash-num">{dash.waiting.length}</span>
                 <span className="dash-lbl">{tv11(userLanguage, 'dash_waiting')}</span>
+                {waitingOverdue > 0 && <span className="dash-over">{tv11(userLanguage, 'dash_overdue_badge', { n: waitingOverdue })}</span>}
               </button>
               <button
                 className={`dash-tile ${filter === 'done' ? 'active' : ''}`}
@@ -165,9 +171,9 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
             <button className="btn small secondary" onClick={openManualForm} data-testid="add-manual-btn">
               <IconPlus size={16} /> {tv11(userLanguage, 'add_manual')}
             </button>
+            <BundleButton cards={visible} selected={selecting ? cards.filter((c) => sel.has(c.id)) : undefined} />
             {cards.length > 0 && (
               <>
-                <BundleButton cards={cards} selected={selecting ? cards.filter((c) => sel.has(c.id)) : undefined} />
                 <button className="btn ghost small" onClick={() => { setSelecting(!selecting); setSel(new Set()); }} data-testid="select-toggle">{selecting ? t('select_done') : t('select_cards')}</button>
               </>
             )}
@@ -194,6 +200,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
 
           {showManual && (
             <form className="panel v11-form" onSubmit={saveManual} data-testid="manual-form">
+              {manualError && <p role="alert">{manualError}</p>}
               <div className="v11-form-grid">
                 <label className="v11-field">
                   <span className="small muted">{tv11(userLanguage, 'manual_title')}</span>
@@ -268,7 +275,8 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
                     const dt = c.docType.value ?? 'unknown';
                     const st = cardStatus(c);
                     const done = isCardDone(c);
-                    const d = c.deadline.value ? daysUntil(c.deadline.value) : null;
+                    const iso = actionDate(c);
+                    const d = iso ? daysUntil(iso) : null;
                     const heading = c.title || typeLabelUi(dt, userLanguage);
                     return (
                       <li key={s.id} className="hist-item" data-testid="history-item">
@@ -284,9 +292,9 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
                             <div className="hist-meta">
                               <span className="hist-line">
                                 <IconCalendar size={15} />
-                                {c.deadline.value ? (
+                                {iso ? (
                                   <>
-                                    {formatDateShort(c.deadline.value, userLanguage)}{' '}
+                                    {iso === c.followUpIso ? tv11(userLanguage, 'followup_set', { date: formatDateShort(iso, userLanguage) }) : formatDateShort(iso, userLanguage)}{' '}
                                     {!done && <span className={`days ${countdown(d!, t).cls}`}>{countdown(d!, t).txt}</span>}
                                   </>
                                 ) : (

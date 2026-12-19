@@ -3,6 +3,19 @@ import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private let privacyCover = UIView()
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        guard let window else { return }
+        privacyCover.frame = window.bounds
+        privacyCover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        privacyCover.backgroundColor = .systemBackground
+        window.addSubview(privacyCover)
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        privacyCover.removeFromSuperview()
+    }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }

@@ -4,6 +4,10 @@ import type { Store } from './limits';
 
 export interface AppLockConfig {
   enabled: boolean;
+  algorithm?: 'fb' | 'sha256' | 'pbkdf2-v1';
+  failures?: number;
+  retryAt?: number;
+  unreadable?: boolean;
   digits: 4 | 6;
   salt: string;
   hash: string;
@@ -29,25 +33,28 @@ export const EMPTY_APPLOCK: AppLockConfig = {
 
 export function loadAppLock(s: Store | null = defaultStore()): AppLockConfig {
   try {
-    const raw = s?.getItem(KEY);
-    if (!raw) return { ...EMPTY_APPLOCK };
-    const v = JSON.parse(raw) as Partial<AppLockConfig>;
-    if (!v || typeof v.enabled !== 'boolean') return { ...EMPTY_APPLOCK };
-    return {
-      enabled: v.enabled && !!v.hash && !!v.salt,
-      digits: v.digits === 6 ? 6 : 4,
-      salt: typeof v.salt === 'string' ? v.salt : '',
-      hash: typeof v.hash === 'string' ? v.hash : '',
-      biometrics: !!v.biometrics,
-      lockOnBackground: v.lockOnBackground !== false,
-    };
+    if (!s) throw new Error();
+    const raw = s.getItem(KEY);
+    if (raw === null) return { ...EMPTY_APPLOCK };
+    const v = JSON.parse(raw);
+    if (typeof v.enabled !== 'boolean' || ![4, 6].includes(v.digits)
+      || typeof v.biometrics !== 'boolean' || typeof v.lockOnBackground !== 'boolean') throw new Error();
+    if (!v.enabled && v.hash === '' && v.salt === '') return { ...EMPTY_APPLOCK };
+    if (!v.enabled || typeof v.hash !== 'string' || typeof v.salt !== 'string' || !v.salt
+      || !/^(fb:[a-f0-9]{14}|(?:sha256|pbkdf2-v1):[a-f0-9]{64})$/.test(v.hash)
+      || [v.retryAt, v.failures].some(n => n !== undefined && (!Number.isSafeInteger(n) || n < 0))) throw new Error();
+    const algorithm = v.hash.split(':')[0];
+    if (algorithm === 'pbkdf2-v1' && !/^[a-f0-9]{32}$/.test(v.salt)) throw new Error();
+    if (v.algorithm !== undefined && v.algorithm !== algorithm) throw new Error();
+    return { ...v, algorithm, unreadable: false };
   } catch {
-    return { ...EMPTY_APPLOCK };
+    return { ...EMPTY_APPLOCK, enabled: true, unreadable: true };
   }
 }
 
 export function saveAppLock(cfg: AppLockConfig, s: Store | null = defaultStore()): void {
-  try { s?.setItem(KEY, JSON.stringify(cfg)); } catch { /* private mode */ }
+  if (!s || cfg.unreadable) throw new Error('Lock storage unavailable');
+  s.setItem(KEY, JSON.stringify(cfg));
 }
 
 export function isValidPasscode(code: string, digits?: 4 | 6): boolean {
@@ -57,15 +64,12 @@ export function isValidPasscode(code: string, digits?: 4 | 6): boolean {
 }
 
 function makeSalt(): string {
-  if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
-    const b = new Uint8Array(16);
-    crypto.getRandomValues(b);
-    return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
-  }
-  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
+  return hex(crypto.getRandomValues(new Uint8Array(16)));
 }
 
-/** Deterministic fallback hash for non-secure HTTP contexts where crypto.subtle is unavailable. */
+const hex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+
+/** Legacy records only. */
 function fallbackHash(input: string): string {
   let h1 = 0xdeadbeef ^ input.length;
   let h2 = 0x41c6ce57 ^ input.length;
@@ -79,15 +83,23 @@ function fallbackHash(input: string): string {
   return 'fb:' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
 }
 
-export async function hashPasscode(code: string, salt: string): Promise<string> {
+export async function hashPasscode(code: string, salt: string, algorithm: AppLockConfig['algorithm'] = 'pbkdf2-v1'): Promise<string> {
   const payload = `letterscan-lock-v1:${salt}:${code}`;
-  try {
-    if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
-      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
-      return 'sha256:' + Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch { /* fall through */ }
-  return fallbackHash(payload);
+  if (algorithm === 'fb') return fallbackHash(payload);
+  const encode = (s: string) => new TextEncoder().encode(s);
+  const rounds = 100_000;
+  const subtle = globalThis.crypto?.subtle;
+  if (subtle) {
+    try {
+      if (algorithm === 'sha256') return 'sha256:' + hex(new Uint8Array(await subtle.digest('SHA-256', encode(payload))));
+      const key = await subtle.importKey('raw', encode(code), 'PBKDF2', false, ['deriveBits']);
+      const bits = await subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: encode(salt), iterations: rounds }, key, 256);
+      return 'pbkdf2-v1:' + hex(new Uint8Array(bits));
+    } catch { /* use the same algorithm below */ }
+  }
+  const { sha256, derivePortable } = await import('./portableHash');
+  if (algorithm === 'sha256') return 'sha256:' + hex(sha256(encode(payload)));
+  return 'pbkdf2-v1:' + hex(await derivePortable(encode(code), encode(salt), rounds));
 }
 
 export async function enableAppLock(
@@ -102,7 +114,7 @@ export async function enableAppLock(
     enabled: true,
     digits: code.length === 6 ? 6 : 4,
     salt,
-    hash,
+    hash, algorithm: 'pbkdf2-v1',
     biometrics: !!opts.biometrics,
     lockOnBackground: opts.lockOnBackground !== false,
   };
@@ -110,12 +122,19 @@ export async function enableAppLock(
   return cfg;
 }
 
+export const retryDelay = (failures: number) => Math.min(60_000, 1000 * 2 ** (failures - 1));
+let verifying = false;
 export async function verifyPasscode(code: string, s: Store | null = defaultStore()): Promise<boolean> {
   const cfg = loadAppLock(s);
-  if (!cfg.enabled || !cfg.hash || !cfg.salt) return true;
-  if (!isValidPasscode(code, cfg.digits)) return false;
-  const candidate = await hashPasscode(code, cfg.salt);
-  return candidate === cfg.hash;
+  if (verifying || !cfg.enabled || cfg.unreadable || (cfg.retryAt ?? 0) > Date.now() || !isValidPasscode(code, cfg.digits)) return false;
+  verifying = true;
+  try {
+    const ok = await hashPasscode(code, cfg.salt, cfg.algorithm) === cfg.hash;
+    if (loadAppLock(s).hash !== cfg.hash) return false;
+    const failures = ok ? 0 : (cfg.failures ?? 0) + 1;
+    saveAppLock({ ...cfg, failures, retryAt: ok ? 0 : Date.now() + retryDelay(failures) }, s);
+    return ok;
+  } finally { verifying = false; }
 }
 
 export function disableAppLock(s: Store | null = defaultStore()): AppLockConfig {

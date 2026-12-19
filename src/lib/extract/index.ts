@@ -1,3 +1,4 @@
+import { buildGoalReply } from '../reply-goals';
 import type { ActionCard, DocType, Lang } from '../types';
 import { cleanOcr } from './normalize';
 import { detectLanguage } from './language';
@@ -63,7 +64,8 @@ export function regenerateActions(card: ActionCard): ActionCard {
     out.nextAction = { text };
   }
   if (!card.reply.edited) {
-    out.reply = {
+    out.reply = card.replyGoal && card.replyGoal !== 'default'
+      ? buildGoalReply({ ...card, reply: { ...card.reply, docLang } }, card.replyGoal, card.userLanguage) : {
       docLang,
       docText: replyText(type, docLang, card.reference.value, card.docLanguage.value === card.userLanguage, status),
       userText: replyText(type, card.userLanguage, card.reference.value, card.docLanguage.value === card.userLanguage, status),

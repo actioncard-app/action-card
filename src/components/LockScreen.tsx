@@ -17,21 +17,28 @@ import { useT } from '../lib/i18n';
 export function LockScreen({
   config,
   userLanguage,
-  onUnlock,
+  onUnlock, onReset,
 }: {
   config: AppLockConfig;
   userLanguage: UiLangCode;
-  onUnlock: () => void;
+  onUnlock: () => void; onReset: () => Promise<void>;
 }) {
   const [code, setCode] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const [bioAvail, setBioAvail] = useState(false);
+  const [bioAvail, setBioAvail] = useState('none');
+  const [retryAt, setRetryAt] = useState(config.retryAt ?? 0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!retryAt) return;
+    const timer = setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [retryAt]);
 
   useEffect(() => {
     let active = true;
     checkBiometricAvailable().then((res) => {
       if (!active) return;
-      setBioAvail(res.available);
+      setBioAvail(res.available ? res.biometryType : 'none');
       if (res.available && config.biometrics) {
         tryBiometricUnlock(tv11(userLanguage, 'lock_screen_title')).then((ok) => {
           if (active && ok) onUnlock();
@@ -43,7 +50,12 @@ export function LockScreen({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await verifyPasscode(code);
+    if (busy || retryAt || config.unreadable) return;
+    setBusy(true);
+    const ok = await verifyPasscode(code).catch(() => null);
+    setBusy(false);
+    if (ok === null) { setErr('Cannot access privacy lock storage.'); return; }
+    setRetryAt(loadAppLock().retryAt ?? 0);
     if (ok) {
       setCode('');
       setErr(null);
@@ -55,7 +67,12 @@ export function LockScreen({
   };
 
   return (
-    <div className="lock-overlay" role="dialog" aria-modal="true" data-testid="lock-screen">
+    <div className="lock-overlay" role="dialog" aria-modal="true" data-testid="lock-screen" onKeyDown={e => {
+      if (e.key !== 'Tab') return;
+      const controls = [...e.currentTarget.querySelectorAll<HTMLElement>('input:enabled, button:enabled')];
+      e.preventDefault();
+      controls[(controls.indexOf(document.activeElement as HTMLElement) + (e.shiftKey ? -1 : 1) + controls.length) % controls.length]?.focus();
+    }}>
       <form className="lock-card" onSubmit={submit}>
         <div className="lock-ic" aria-hidden><IconLock size={28} /></div>
         <h2>{tv11(userLanguage, 'lock_screen_title')}</h2>
@@ -74,11 +91,13 @@ export function LockScreen({
           data-testid="lock-code-input"
           autoFocus
         />
+        {config.unreadable && <p role="alert">Cannot read privacy lock. Retry after checking storage or reset this device’s LetterScan data.</p>}
+        {!!retryAt && <p role="status">Please wait before trying again.</p>}
         {err && <div className="alert error small" role="alert" data-testid="lock-error">{err}</div>}
-        <button type="submit" className="btn primary" disabled={code.length !== config.digits} data-testid="lock-unlock-btn">
+        <button type="submit" className="btn primary" disabled={config.unreadable || busy || !!retryAt || code.length !== config.digits} data-testid="lock-unlock-btn">
           {tv11(userLanguage, 'lock_unlock')}
         </button>
-        {bioAvail && config.biometrics && (
+        {bioAvail !== 'none' && config.biometrics && (
           <button
             type="button"
             className="btn ghost small"
@@ -87,9 +106,14 @@ export function LockScreen({
             }}
             data-testid="lock-faceid-btn"
           >
-            {tv11(userLanguage, 'lock_use_faceid')}
+            {bioAvail === 'touchId' ? 'Touch ID' : 'Face ID'}
           </button>
         )}
+        <button type="button" className="btn ghost small" disabled={busy} data-testid="forgot-pin" onClick={async () => {
+          if (!confirm(tv11(userLanguage, 'reset_confirm'))) return;
+          setBusy(true);
+          try { await onReset(); } catch { setErr('Reset failed. Check storage and retry.'); setBusy(false); }
+        }}>{tv11(userLanguage, 'reset_pin')}</button>
       </form>
     </div>
   );
@@ -97,15 +121,18 @@ export function LockScreen({
 
 export function PrivacyLockPanel({
   userLanguage,
-  onLockChange,
+  cfg, onLockChange,
   onLockNow,
 }: {
   userLanguage: UiLangCode;
-  onLockChange: (cfg: AppLockConfig) => void;
+  cfg: AppLockConfig; onLockChange: (cfg: AppLockConfig) => void;
   onLockNow: () => void;
 }) {
   const t = useT();
-  const [cfg, setCfg] = useState<AppLockConfig>(() => loadAppLock());
+  const storageError = () => setErr('Cannot update privacy lock. Check device storage.');
+  const update = (patch: Parameters<typeof updateAppLockOptions>[0]) => {
+    try { onLockChange(updateAppLockOptions(patch)); setErr(null); } catch { storageError(); }
+  };
   const [mode, setMode] = useState<'idle' | 'setup' | 'disable'>('idle');
   const [digits, setDigits] = useState<4 | 6>(4);
   const [pin1, setPin1] = useState('');
@@ -127,8 +154,8 @@ export function PrivacyLockPanel({
       setErr(tv11(userLanguage, 'lock_mismatch'));
       return;
     }
-    const next = await enableAppLock(pin1, { biometrics: bioInfo.available, lockOnBackground: true });
-    setCfg(next);
+    const next = await enableAppLock(pin1, { biometrics: false, lockOnBackground: true }).catch(() => null);
+    if (!next) return storageError();
     onLockChange(next);
     setMode('idle');
     setPin1('');
@@ -138,14 +165,13 @@ export function PrivacyLockPanel({
 
   const finishDisable = async (e: React.FormEvent) => {
     e.preventDefault();
-    const ok = await verifyPasscode(pin1);
+    const ok = await verifyPasscode(pin1).catch(() => null);
+    if (ok === null) return storageError();
     if (!ok) {
       setErr(tv11(userLanguage, 'lock_wrong'));
       return;
     }
-    const next = disableAppLock();
-    setCfg(next);
-    onLockChange(next);
+    try { onLockChange(disableAppLock()); } catch { return storageError(); }
     setMode('idle');
     setPin1('');
     setErr(null);
@@ -197,27 +223,20 @@ export function PrivacyLockPanel({
             <input
               type="checkbox"
               checked={cfg.lockOnBackground}
-              onChange={(e) => {
-                const next = updateAppLockOptions({ lockOnBackground: e.target.checked });
-                setCfg(next);
-                onLockChange(next);
-              }}
+              onChange={e => update({ lockOnBackground: e.target.checked })}
             />
             <span>{tv11(userLanguage, 'lock_bg')}</span>
           </label>
-          <label className="toggle-row small" style={{ marginTop: 6 }}>
+          {err && <p role="alert">{err}</p>}
+          {bioInfo.available && <label className="toggle-row small" style={{ marginTop: 6 }}>
             <input
               type="checkbox"
               checked={cfg.biometrics}
-              onChange={(e) => {
-                const next = updateAppLockOptions({ biometrics: e.target.checked });
-                setCfg(next);
-                onLockChange(next);
-              }}
+              onChange={e => update({ biometrics: e.target.checked })}
               data-testid="applock-bio-toggle"
             />
-            <span>{tv11(userLanguage, 'lock_biometrics')}</span>
-          </label>
+            <span>{bioInfo.biometryType === 'touchId' ? 'Touch ID' : 'Face ID'}</span>
+          </label>}
           <div className="row-btns" style={{ marginTop: 10 }}>
             <button className="btn small secondary" onClick={onLockNow} data-testid="applock-now-btn">{tv11(userLanguage, 'lock_now')}</button>
             <button className="btn small ghost" onClick={() => { setMode('disable'); setPin1(''); setErr(null); }} data-testid="applock-disable-btn">{tv11(userLanguage, 'lock_disable')}</button>

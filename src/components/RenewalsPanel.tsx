@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { UiLangCode } from '../lib/types';
 import {
-  buildRenewalIcs,
+  allowedStages, buildRenewalIcs,
   defaultActByDate,
   FREE_RENEWAL_REMINDER_DAYS,
   groupRenewals,
@@ -16,10 +16,11 @@ import {
   type RenewalCategory,
   type RenewalItem,
 } from '../lib/renewals';
+import { deliverFile } from '../lib/backup';
 import { daysUntil } from '../lib/extract';
 import { formatDateShort } from '../lib/templates';
 import { canAddRenewal, coreLimited } from '../lib/limits';
-import { cancelRenewalReminders, isNative, scheduleRenewalReminders, tapFeedback } from '../lib/native';
+import { isNative, cancelRenewalReminders, scheduleRenewalReminders, tapFeedback } from '../lib/native';
 import { renewalCategoryLabel, tv11 } from '../lib/v11-copy';
 import { Paywall, ProCtx } from './ProPanel';
 import { countdown } from './CardView';
@@ -32,12 +33,17 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
   const t = useT();
   const pro = useContext(ProCtx);
   const limited = coreLimited(pro.owned);
-  const [items, setItems] = useState<RenewalItem[]>(() => loadRenewals());
+  const [items, setItems] = useState<RenewalItem[]>([]);
   const [openForm, setOpenForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [wall, setWall] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
+
+  const storageError = () => setMsg('Could not read or save renewals. Check device storage and retry.');
+  useEffect(() => {
+    try { setItems(loadRenewals()); } catch { storageError(); }
+  }, []);
 
   // form fields
   const [category, setCategory] = useState<RenewalCategory>('residence_permit');
@@ -89,14 +95,14 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
     setDocumentNumber(item.documentNumber ?? '');
     setExpiryDate(item.expiryDate);
     setActByDate(item.actByDate);
-    setActByTouched(true);
+    setActByTouched(item.actByDate !== defaultActByDate(item.expiryDate, item.category));
     setReminderDays([...item.reminderDays]);
     setNotes(item.notes ?? '');
     setOpenForm(true);
   };
 
   const toggleDay = (d: number) => {
-    if (limited && PRO_ONLY_STAGES.has(d)) {
+    if (limited && !reminderDays.includes(d) && PRO_ONLY_STAGES.has(d)) {
       setWall(true);
       return;
     }
@@ -106,8 +112,12 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
   const saveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !expiryDate) return;
+    if (actByDate > expiryDate) { setMsg(tv11(userLanguage, 'invalid_dates')); return; }
+    let stored: RenewalItem[];
+    try { stored = loadRenewals(); } catch { return storageError(); }
+    if (!stored.some(r => r.id === editingId) && !canAddRenewal(pro.owned, stored.length)) { setWall(true); return; }
     const id = editingId ?? (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `ren-${Date.now()}`);
-    const existing = items.find((x) => x.id === id);
+    const existing = stored.find((x) => x.id === id);
     const item: RenewalItem = {
       id,
       createdAt: existing?.createdAt ?? Date.now(),
@@ -117,63 +127,48 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
       documentNumber: documentNumber.trim() || undefined,
       expiryDate,
       actByDate: actByDate || defaultActByDate(expiryDate, category),
-      reminderDays: reminderDays.length ? reminderDays : [...FREE_RENEWAL_REMINDER_DAYS],
+      reminderDays,
       notes: notes.trim() || undefined,
       status: existing?.status ?? 'active',
     };
-    const next = upsertRenewal(item);
-    setItems(next);
-    if (item.status === 'active') {
-      await scheduleRenewalReminders(
-        item.id,
-        renewalTargetIso(item),
-        item.reminderDays,
-        item.title,
-        (days) => `${item.title} — ${days}d before ${renewalTargetIso(item)}`,
-      ).catch(() => 0);
-    } else {
-      await cancelRenewalReminders(item.id).catch(() => {});
-    }
-    tapFeedback();
+    try { setItems(upsertRenewal(item)); } catch { return storageError(); }
     resetForm();
+    await updateAlerts(item);
+  };
+
+  const updateAlerts = async (item: RenewalItem) => {
+    setMsg(null);
+    const stages = allowedStages(item.reminderDays, limited);
+    try {
+      if (item.status === 'renewed' || !stages.length) {
+        await cancelRenewalReminders(item.id);
+        if (item.status === 'active') setMsg('Saved without notifications.');
+      } else {
+        const count = await scheduleRenewalReminders(item.id, renewalTargetIso(item), stages, item.title,
+          () => tv11(userLanguage, 'renewal_actby') + ' ' + formatDateShort(item.actByDate, userLanguage));
+        setMsg(count ? t('rem_set_custom', { n: count }) : (isNative() ? t('rem_none') : tv11(userLanguage, 'web_reminder')) + ' ' + tv11(userLanguage, 'export_ics'));
+      }
+    } catch { setMsg('Saved, but notifications could not be updated.'); }
+    tapFeedback();
   };
 
   const toggleStatus = async (item: RenewalItem) => {
-    const nextStatus = item.status === 'renewed' ? 'active' : 'renewed';
-    const next = setRenewalStatus(item.id, nextStatus);
-    setItems(next);
-    if (nextStatus === 'renewed') {
-      await cancelRenewalReminders(item.id).catch(() => {});
-    } else {
-      await scheduleRenewalReminders(
-        item.id,
-        renewalTargetIso(item),
-        item.reminderDays,
-        item.title,
-        (days) => `${item.title} — ${days}d before ${renewalTargetIso(item)}`,
-      ).catch(() => 0);
-    }
-    tapFeedback();
+    const status = item.status === 'renewed' ? 'active' : 'renewed';
+    try { setItems(setRenewalStatus(item.id, status)); } catch { return storageError(); }
+    await updateAlerts({ ...item, status });
   };
 
   const delItem = async (id: string) => {
-    await cancelRenewalReminders(id).catch(() => {});
-    setItems(removeRenewal(id));
+    try { setItems(removeRenewal(id)); } catch { return storageError(); }
     setConfirmDel(null);
+    await cancelRenewalReminders(id).catch(() => setMsg('Could not cancel notifications.'));
   };
 
-  const exportIcs = (item: RenewalItem) => {
-    const ics = buildRenewalIcs(item);
+  const exportIcs = async (item: RenewalItem) => {
+    const ics = buildRenewalIcs({ ...item, reminderDays: allowedStages(item.reminderDays, limited) });
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `LetterScan-${item.category}-${item.expiryDate}.ics`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30_000);
-    setMsg(`${item.title} (.ics)`);
+    try { await deliverFile(blob, `LetterScan-${item.category}-${item.expiryDate}.ics`); }
+    catch { setMsg('Calendar export failed.'); }
   };
 
   const grouped = groupRenewals(items);
@@ -234,7 +229,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
             <div className="chip-row" data-testid="renewal-stage-chips">
               {RENEWAL_REMINDER_DAYS.map((d) => {
                 const active = reminderDays.includes(d);
-                const locked = limited && PRO_ONLY_STAGES.has(d);
+                const locked = limited && !reminderDays.includes(d) && PRO_ONLY_STAGES.has(d);
                 return (
                   <button
                     type="button"
@@ -288,7 +283,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
                   <div className="renewal-dates small">
                     <span><strong>{tv11(userLanguage, 'renewal_actby')}:</strong> {formatDateShort(item.actByDate, userLanguage)} {item.status !== 'renewed' && <span className={`days ${cd.cls}`}>{cd.txt}</span>}</span>
                     <span><strong>{tv11(userLanguage, 'renewal_expiry')}:</strong> {formatDateShort(item.expiryDate, userLanguage)}</span>
-                    <span className="muted">{tv11(userLanguage, 'renewal_reminders')}: {item.reminderDays.map((n) => `${n}d`).join(', ')}</span>
+                    <span className="muted">{tv11(userLanguage, 'renewal_reminders')}: {allowedStages(item.reminderDays, limited).map((n) => `${n}d`).join(', ')}</span>
                   </div>
                   {item.notes && <p className="small muted" style={{ margin: '6px 0 0' }}>{item.notes}</p>}
                   <div className="row-btns" style={{ marginTop: 10 }}>
@@ -296,7 +291,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
                       <IconCheck size={14} /> {item.status === 'renewed' ? tv11(userLanguage, 'reopen_renewal') : tv11(userLanguage, 'mark_renewed')}
                     </button>
                     <button className="btn tiny ghost" onClick={() => startEdit(item)} data-testid="renewal-edit">{tv11(userLanguage, 'edit_btn')}</button>
-                    {!isNative() && <button className="btn tiny ghost" onClick={() => exportIcs(item)}>{tv11(userLanguage, 'export_ics')}</button>}
+                    <button className="btn tiny ghost" onClick={() => exportIcs(item)}>{tv11(userLanguage, 'export_ics')}</button>
                     {confirmDel === item.id ? (
                       <>
                         <button className="btn tiny danger" onClick={() => delItem(item.id)} data-testid="renewal-confirm-delete">{t('delete')}</button>

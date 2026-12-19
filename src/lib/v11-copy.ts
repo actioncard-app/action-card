@@ -25,6 +25,11 @@ export const RENEWAL_CATEGORY_LABELS: Record<RenewalCategory, Record<Lang, strin
 };
 
 const COPY = {
+  clear_all: { en: 'Delete all cards, photos, renewals and reminders', de: 'Alle Karten, Fotos, Fristen und Erinnerungen löschen', fr: 'Supprimer toutes les fiches, photos, échéances et rappels', es: 'Eliminar todas las tarjetas, fotos, renovaciones y alertas', it: 'Elimina tutte le schede, foto, scadenze e promemoria', pt: 'Eliminar todos os cartões, fotos, renovações e lembretes' },
+  web_reminder: { en: 'No reminder set. Browser notifications are unavailable.', de: 'Keine Erinnerung gestellt. Browser-Mitteilungen sind nicht verfügbar.', fr: 'Aucun rappel créé. Notifications indisponibles dans le navigateur.', es: 'No se creó el aviso. Las notificaciones del navegador no están disponibles.', it: 'Nessun promemoria impostato. Notifiche non disponibili nel browser.', pt: 'Nenhum lembrete criado. Notificações indisponíveis no navegador.' },
+  invalid_dates: { en: 'Act-by must be on or before expiry.', de: 'Die Handlungsfrist darf nicht nach dem Ablaufdatum liegen.', fr: 'La date d’action doit précéder ou égaler la date d’expiration.', es: 'La fecha de actuación no puede ser posterior al vencimiento.', it: 'La data di intervento non può superare la scadenza.', pt: 'A data de ação não pode ser posterior ao vencimento.' },
+  reset_pin: { en: 'Forgot PIN? Erase local data', de: 'PIN vergessen? Lokale Daten löschen', fr: 'Code oublié ? Effacer les données locales', es: '¿Olvidaste el PIN? Borrar datos locales', it: 'PIN dimenticato? Elimina dati locali', pt: 'Esqueceu o PIN? Apagar dados locais' },
+  reset_confirm: { en: 'Permanently erase all cards, photos, drafts, renewals, reminders and settings on this device and remove the PIN? This cannot be undone.', de: 'Alle Karten, Fotos, Entwürfe, Fristen, Erinnerungen und Einstellungen auf diesem Gerät unwiderruflich löschen und die PIN entfernen?', fr: 'Effacer définitivement toutes les fiches, photos, brouillons, échéances, rappels et préférences de cet appareil et supprimer le code ?', es: '¿Eliminar para siempre todas las tarjetas, fotos, borradores, renovaciones, alertas y ajustes de este dispositivo y quitar el PIN?', it: 'Eliminare definitivamente tutte le schede, foto, bozze, scadenze, promemoria e impostazioni dal dispositivo e rimuovere il PIN?', pt: 'Eliminar definitivamente todos os cartões, fotos, rascunhos, renovações, lembretes e definições neste dispositivo e remover o PIN?' },
   view_letters: { en: 'Letters', de: 'Briefe', fr: 'Courriers', es: 'Cartas', it: 'Lettere', pt: 'Cartas' },
   view_renewals: { en: 'Renewals', de: 'Fristen & Pässe', fr: 'Renouvellements', es: 'Renovaciones', it: 'Rinnovi', pt: 'Renovações' },
   dash_all: { en: 'All', de: 'Alle', fr: 'Tous', es: 'Todo', it: 'Tutti', pt: 'Todos' },
@@ -48,7 +53,7 @@ const COPY = {
   followup_7: { en: 'In 7 days', de: 'In 7 Tagen', fr: 'Dans 7 jours', es: 'En 7 días', it: 'Tra 7 giorni', pt: 'Em 7 dias' },
   followup_14: { en: 'In 14 days', de: 'In 14 Tagen', fr: 'Dans 14 jours', es: 'En 14 días', it: 'Tra 14 giorni', pt: 'Em 14 dias' },
   followup_none: { en: 'No reminder', de: 'Keine Erinnerung', fr: 'Pas de rappel', es: 'Sin recordatorio', it: 'Nessun promemoria', pt: 'Sem lembrete' },
-  followup_set: { en: 'Follow-up set for {date}', de: 'Nachfassen am {date}', fr: 'Relance prévue le {date}', es: 'Seguimiento el {date}', it: 'Controllo previsto il {date}', pt: 'Acompanhamento em {date}' },
+  followup_set: { en: 'Follow-up date: {date}', de: 'Nachfassen am {date}', fr: 'Relance prévue le {date}', es: 'Seguimiento el {date}', it: 'Controllo previsto il {date}', pt: 'Acompanhamento em {date}' },
   // Renewals
   renewals_title: { en: 'Renewals & expiries', de: 'Fristen & Abläufe', fr: 'Renouvellements & expirations', es: 'Renovaciones y vencimientos', it: 'Rinnovi e scadenze', pt: 'Renovações e validades' },
   renewals_sub: { en: 'Track passports, visas, permits, insurance, leases and contracts with early Act-by alerts.', de: 'Behalten Sie Pässe, Visa, Genehmigungen, Versicherungen und Verträge rechtzeitig im Blick.', fr: 'Suivez passeports, visas, titres, assurances, baux et contrats avec alertes anticipées.', es: 'Controla pasaportes, visados, permisos, seguros, alquileres y contratos con avisos anticipados.', it: 'Tieni traccia di passaporti, visti, permessi, assicurazioni, affitti e contratti con avvisi anticipati.', pt: 'Acompanhe passaportes, vistos, autorizações, seguros, arrendamentos e contratos com alertas antecipados.' },
@@ -98,5 +103,5 @@ export function tv11(uiLang: string, key: V11Key, vars?: Record<string, string |
   return s;
 }
 
-export const statusLabel = (st: CardStatus, uiLang: string): string => STATUS_LABELS[st][cardLang(uiLang)];
-export const renewalCategoryLabel = (cat: RenewalCategory, uiLang: string): string => RENEWAL_CATEGORY_LABELS[cat][cardLang(uiLang)];
+export const statusLabel = (st: CardStatus, uiLang: string): string => (STATUS_LABELS[st] ?? STATUS_LABELS.action_required)[cardLang(uiLang)];
+export const renewalCategoryLabel = (cat: RenewalCategory, uiLang: string): string => (RENEWAL_CATEGORY_LABELS[cat] ?? RENEWAL_CATEGORY_LABELS.contract)[cardLang(uiLang)];

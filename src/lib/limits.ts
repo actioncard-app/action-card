@@ -17,8 +17,14 @@ const store = (): Store | null => { try { return typeof localStorage === 'undefi
 export const coreLimited = (owned: boolean, proEnabled = PRO_ENABLED) => proEnabled && !owned;
 
 /** Only count a scan against the free quota when OCR/PDF extraction actually recognized readable text. */
-export const shouldCountScan = (ocrText: string | null | undefined): boolean =>
-  typeof ocrText === 'string' && ocrText.replace(/\s+/g, '').length > 0;
+export const shouldCountScan = (ocrText: string | null | undefined): boolean => {
+  const text = ocrText?.trim() ?? '';
+  const chars = text.match(/[\p{L}\p{N}]/gu) ?? [];
+  if (new Set(chars).size < 2) return false;
+  return /\p{L}{4,}/u.test(text) || /\p{Script=Han}{2,}/u.test(text)
+    || (chars.length >= 4 && /\p{L}{2}/u.test(text) && /\d|\s/u.test(text))
+    || /\d{1,4}[.,/:-]\d{2}/.test(text);
+};
 
 function period(now: Date, s: Store | null): { start: number; n: number } | null {
   try {

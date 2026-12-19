@@ -1,6 +1,6 @@
 import type { ActionCard, CardStatus, DocType, Lang, SavedCard, UiLangCode } from './types';
 import { cardLang } from './types';
-import { daysUntil } from './extract';
+import { daysUntil, regenerateActions } from './extract';
 import { typeLabelUi } from './templates';
 
 export type DashboardFilter = 'all' | 'needs_action' | 'waiting' | 'done';
@@ -14,6 +14,14 @@ export const isCardDone = (card: Pick<ActionCard, 'status'>): boolean => {
   return st === 'paid' || st === 'resolved';
 };
 
+export function canReadReply(card: ActionCard, limited: boolean, saved: boolean) {
+  return !limited || !!(card.reply.edited || card.replyGoal || card.repliedAt || card.followUpIso || (saved && card.reply.docText));
+}
+
+export const actionDate = (card: ActionCard) =>
+  !isCardDone(card) && card.followUpIso && (!card.deadline.value || card.followUpIso < card.deadline.value)
+    ? card.followUpIso : card.deadline.value;
+
 /** Saved list order: overdue first (active cards only, most recently missed on top), then upcoming by nearest deadline,
  *  then active cards without a deadline (newest first), then completed (paid / resolved) cards (newest first). */
 export function groupCards(cards: SavedCard[], now = new Date()): {
@@ -22,14 +30,14 @@ export function groupCards(cards: SavedCard[], now = new Date()): {
   none: SavedCard[];
   done: SavedCard[];
 } {
-  const dl = (s: SavedCard) => s.card.deadline.value!;
+  const dl = (s: SavedCard) => actionDate(s.card)!;
   const done = cards.filter((s) => isCardDone(s.card)).sort((a, b) => b.createdAt - a.createdAt);
   const active = cards.filter((s) => !isCardDone(s.card));
-  const withD = active.filter((s) => s.card.deadline.value);
+  const withD = active.filter((s) => actionDate(s.card));
   return {
     overdue: withD.filter((s) => daysUntil(dl(s), now) < 0).sort((a, b) => dl(b).localeCompare(dl(a))),
     upcoming: withD.filter((s) => daysUntil(dl(s), now) >= 0).sort((a, b) => dl(a).localeCompare(dl(b)) || b.createdAt - a.createdAt),
-    none: active.filter((s) => !s.card.deadline.value).sort((a, b) => b.createdAt - a.createdAt),
+    none: active.filter((s) => !actionDate(s.card)).sort((a, b) => b.createdAt - a.createdAt),
     done,
   };
 }
@@ -52,15 +60,18 @@ export function dashboardGroups(cards: SavedCard[], now = new Date()): {
       done.push(s);
       continue;
     }
-    const iso = s.card.deadline.value ?? s.card.followUpIso ?? null;
-    if (iso && daysUntil(iso, now) < 0) overdueCount++;
+    const iso = actionDate(s.card);
+
     if (st === 'waiting' || st === 'replied') waiting.push(s);
-    else needsAction.push(s);
+    else {
+      needsAction.push(s);
+      if (iso && daysUntil(iso, now) < 0) overdueCount++;
+    }
   }
 
   const byUrgency = (a: SavedCard, b: SavedCard) => {
-    const da = a.card.deadline.value ?? a.card.followUpIso ?? null;
-    const db = b.card.deadline.value ?? b.card.followUpIso ?? null;
+    const da = actionDate(a.card);
+    const db = actionDate(b.card);
     if (da && db) return da.localeCompare(db) || b.createdAt - a.createdAt;
     if (da) return -1;
     if (db) return 1;
@@ -94,7 +105,7 @@ export function filterCards(cards: SavedCard[], filter: DashboardFilter, query: 
       c.nextAction.text ?? '',
       c.ocrText ?? '',
     ].join(' ').toLowerCase();
-    return hay.includes(q);
+    return hay.includes(q) || (!!c.amount.value && parseManualAmount(q) === c.amount.value.amount);
   });
 }
 
@@ -112,6 +123,13 @@ export const MANUAL_THUMBNAIL =
       '<path d="M81 122l5 5 10-10" stroke="#ffffff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>' +
     '</svg>',
   );
+
+export function parseManualAmount(raw: string): number | null {
+  const s = raw.trim();
+  if (!/^(?:\d+([.,]\d{1,2})?|\d{1,3}(,\d{3})+(\.\d{1,2})?|\d{1,3}(\.\d{3})+(,\d{1,2})?)$/.test(s)) return null;
+  const n = Number(s.replace(/[.,](?=\d{3}(?:[.,]|$))/g, '').replace(',', '.'));
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 export interface ManualObligationInput {
   title: string;
@@ -166,7 +184,7 @@ export function createManualSavedCard(input: ManualObligationInput, now = Date.n
   return {
     id,
     createdAt: now,
-    card,
+    card: regenerateActions(card),
     thumbnail: MANUAL_THUMBNAIL,
   };
 }

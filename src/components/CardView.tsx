@@ -18,15 +18,15 @@ import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited } from '../lib/limits';
-import { addToCalendarNative, cancelCardReminders, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
-import { cardStatus, isCardDone } from '../lib/saved';
+import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
+import { canReadReply, cardStatus, isCardDone } from '../lib/saved';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
 import { statusLabel, tv11 } from '../lib/v11-copy';
 import { CheckBox, DirectionLine, DIR_KEY, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
 import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
 
-interface Props { current: Current; onChange: (c: ActionCard) => void; onSteps?: (c: ActionCard) => void; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
+interface Props { current: Current; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
 
 const CURRENCIES = ['EUR', 'GBP', 'USD', 'CHF', 'BRL'];
 
@@ -67,6 +67,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const ul = useLang();
   const [showPhoto, setShowPhoto] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [working, setWorking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [remind, setRemind] = useState<string | null>(null);
@@ -87,47 +88,53 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   // warm the PDF chunk so the tap on "PDF" can open the share sheet immediately (iOS needs the user gesture)
   useEffect(() => { loadPdf().catch(() => {}); }, []);
 
-  const edit = (patch: Partial<ActionCard>) => {
-    if (patch.deadline && patch.deadline.value !== card.deadline.value) {
-      cancelCardReminders(card.id).catch(() => {});
-    }
-    onChange(regenerateActions({ ...card, ...patch }));
+  const done = isCardDone(card);
+  const workflow = async (next: ActionCard) => {
+    if (working) return false;
+    setWorking(true);
+    setSaveError(null);
+    setRemind(null);
+    try { await onSteps(next); tapFeedback(); return true; }
+    catch (e) { setSaveError(t('save_error', { msg: String(e) })); return false; }
+    finally { setWorking(false); }
   };
-  const setStatus = (st: CardStatus) => {
-    const next: ActionCard = { ...card, status: st };
-    if (isCardDone(next)) cancelCardReminders(card.id).catch(() => {});
-    (onSteps ?? onChange)(next);
-    tapFeedback();
+  const edit = (patch: Partial<ActionCard>) => onChange(regenerateActions({ ...card, ...patch }));
+  const setStatus = (status: CardStatus) => {
+    setAskFollowUp(false);
+    void workflow({ ...card, status });
   };
   const pickGoal = (goal: ReplyGoal) => {
-    const built = buildGoalReply(card, goal, ul);
-    onChange({ ...card, replyGoal: goal, reply: { ...built, edited: goal !== 'default' } });
+    if (card.reply.edited && !confirm('Replace your edited reply with a new draft?')) return;
+    void workflow({ ...card, replyGoal: goal, reply: buildGoalReply({ ...card, reply: { ...card.reply, docLang: card.docLanguage.value ?? L } }, goal, L) });
   };
-  const markReplied = () => {
-    const next: ActionCard = { ...card, status: 'replied', repliedAt: Date.now() };
-    (onSteps ?? onChange)(next);
-    setAskFollowUp(true);
-    tapFeedback();
+  const markReplied = async () => {
+    if (await workflow({ ...card, status: 'replied', repliedAt: Date.now() })) setAskFollowUp(true);
+  };
+  const remindDeadline = async () => {
+    const iso = card.deadline.value;
+    if (!iso || done) return;
+    if (!isNative()) return downloadIcs(card, DOC_TYPE_LABEL[type][L], t);
+    // Save a changed deadline before replacing any existing notification.
+    if (current.existing && !saved && !await workflow(card)) return;
+    const days = [...pro.reminderDays];
+    const n = await scheduleDeadlineReminders(card, DOC_TYPE_LABEL[type][L],
+      t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days).catch(() => 0);
+    if (n) await workflow({ ...card, deadlineReminder: { iso, days } });
+    setRemind(n ? t('rem_set_custom', { n }) : t('rem_none'));
   };
   const setFollowUp = async (days: number | null) => {
+    const iso = days ? followUpDateIso(days) : null;
+    if (!await workflow({ ...card, status: iso ? 'waiting' : 'replied', followUpIso: iso })) return;
     setAskFollowUp(false);
-    if (!days) {
-      (onSteps ?? onChange)({ ...card, status: 'replied', followUpIso: null });
-      return;
-    }
-    const iso = followUpDateIso(days);
-    const next: ActionCard = { ...card, status: 'waiting', followUpIso: iso };
-    (onSteps ?? onChange)(next);
-    await scheduleFollowUpReminder(
-      card.id,
-      iso,
-      card.title || DOC_TYPE_LABEL[type][L],
-      tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) }),
-    ).catch(() => 0);
-    setRemind(tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) }));
+    if (!iso) return;
+    const date = tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) });
+    const n = await scheduleFollowUpReminder(card.id, iso, card.title || DOC_TYPE_LABEL[type][L], date).catch(() => 0);
+    setRemind(date + ' · ' + (n ? t('rem_set_custom', { n }) : isNative() ? t('rem_none') : tv11(ul, 'web_reminder')));
   };
-  const copy = async (k: string, t: string) => {
-    try { await navigator.clipboard.writeText(t); setCopied(k); setTimeout(() => setCopied(null), 1500); } catch { /* clipboard blocked */ }
+  const copy = async (k: string, text: string) => {
+    if (!await copyText(text)) { setSaveError('Could not copy. Select the reply text to copy it manually.'); return; }
+    setCopied(k);
+    setTimeout(() => setCopied(null), 1500);
   };
   const dir = moneyDirection(card);
   const checks = needsChecking(card, dir);
@@ -138,13 +145,13 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   return (
     <article className="card screen" data-testid="action-card" data-mode={card.mode}>
       <header className="card-top">
-        <button className="thumb" onClick={() => setShowPhoto(!showPhoto)} aria-label={t('show_photo')}>
+        {!card.manual && <button className="thumb" onClick={() => setShowPhoto(!showPhoto)} aria-label={t('show_photo')}>
           <img src={thumbnail} alt={t('original_doc')} />
-        </button>
+        </button>}
         <div className="card-head">
           <div className="card-type" data-testid="card-type">{typeLabelUi(type, ul)}</div>
           <div className="small muted">{new Date(card.createdAt).toLocaleString(ul)} · {card.mode === 'ai' && aiAvailable() ? t('mode_ai') : t('mode_rules')}{nPages > 1 && <> · <span className="nowrap" data-testid="page-count">{t('pages_n', { n: nPages })}</span></>}</div>
-          <button className="linklike small" onClick={() => setShowPhoto(!showPhoto)}>{showPhoto ? t('hide_photo') : t('check_photo')}</button>
+          {!card.manual && <button className="linklike small" onClick={() => setShowPhoto(!showPhoto)}>{showPhoto ? t('hide_photo') : t('check_photo')}</button>}
         </div>
       </header>
       <SummaryBox card={card} typeLabel={typeLabelUi(type, ul)} date={(i) => formatDateShort(i, ul)} money={(a, c) => formatMoney(a, c, ul)} />
@@ -153,7 +160,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           <div className={`sum-chip ${card.deadline.value ? '' : 'empty'}`}>
             <span className="sum-label"><IconCalendar size={14} /> {dlLabel}</span>
             <span className="sum-value">{card.deadline.value ? formatDateShort(card.deadline.value, L) : t('not_found')}</span>
-            <span className="sum-foot">{card.deadline.value && <Days iso={card.deadline.value} testid="summary-days" />}{card.deadline.edited ? <EditedBadge short /> : card.deadline.value !== null && <ConfidenceBadge c={card.deadline.confidence} short />}</span>
+            <span className="sum-foot">{!done && card.deadline.value && <Days iso={card.deadline.value} testid="summary-days" />}{card.deadline.edited ? <EditedBadge short /> : card.deadline.value !== null && <ConfidenceBadge c={card.deadline.confidence} short />}</span>
           </div>
           <div className={`sum-chip ${card.amount.value ? '' : 'empty'}`}>
             <span className="sum-label"><IconCoins size={14} /> {t('money')}</span>
@@ -174,6 +181,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
                 key={st}
                 type="button"
                 className={`pill-btn st-${st} ${cardStatus(card) === st ? 'active' : ''}`}
+                disabled={working || busy}
                 onClick={() => setStatus(st)}
                 data-testid={`status-btn-${st}`}
               >
@@ -183,15 +191,15 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           </div>
         </div>
         <div className="todo-actions">
-          {card.deadline.value && <button className="btn small secondary" onClick={async () => { if (!isNative()) return downloadIcs(card, DOC_TYPE_LABEL[type][L], t); const custom = pro.reminderDays.join() !== '3,0'; const n = await scheduleDeadlineReminders(card, DOC_TYPE_LABEL[type][L], t('rem_soon', { date: formatDate(card.deadline.value!, L) }), t('rem_today'), pro.reminderDays); setRemind(n > 0 ? t(custom ? 'rem_set_custom' : 'rem_set', { n }) : t('rem_none')); tapFeedback(); }} data-testid="remind-btn"><IconCalendar size={18} /> {t('remind_me')}</button>}
-          {card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
+          {!done && card.deadline.value && <button className="btn small secondary" onClick={remindDeadline} data-testid="remind-btn"><IconCalendar size={18} /> {t('remind_me')}</button>}
+          {!done && card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
           <button className="btn small ghost" onClick={proOnly(async () => { const share = isNative() ? nativeShareText : shareText; const r = await share(DOC_TYPE_LABEL[type][L], summaryText(card, DOC_TYPE_LABEL[type][L], (i) => formatDate(i, L), (a, c) => formatMoney(a, c, L), t)); if (r === 'copied') { setCopied('share'); setTimeout(() => setCopied(null), 1500); } })} data-testid="share-btn"><IconShare size={18} /> {copied === 'share' ? t('copied') : t('share')}{proPill}</button>
         </div>
       </section>
       {remind && <div className="alert info" role="status" data-testid="remind-status">{remind}</div>}
       <ListenBox card={card} />
       <ReadLanguageNote card={card} />
-      {limited ? <ProTeaser text={t('core_steps_teaser')} testid="steps-teaser" /> : <StepsBox card={card} onToggle={(i) => (onSteps ?? onChange)(toggleStep(card, i))} />}
+      {limited ? <ProTeaser text={t('core_steps_teaser')} testid="steps-teaser" /> : <StepsBox card={card} onToggle={(i) => workflow(toggleStep(card, i))} />}
       <HintsBox card={card} />
       <CheckBox items={checks} />
       {showPhoto && photoUrls.map((u, i) => (
@@ -201,7 +209,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
         </figure>
       ))}
       <div className="disclaimer" role="note" data-testid="disclaimer"><IconAlert /> <span>{DISCLAIMER[L]}</span></div>
-      <section className="pages" data-testid="pages" aria-label={t('pages_n', { n: nPages })}>
+      {!card.manual && <section className="pages" data-testid="pages" aria-label={t('pages_n', { n: nPages })}>
         <div className="page-strip">
           {photoUrls.map((u, i) => (
             <button key={u} className="page-thumb" onClick={() => setShowPhoto(true)} aria-label={`${t('show_photo')} · ${t('page_n', { n: i + 1 })}`}>
@@ -216,14 +224,14 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           )}
         </div>
         <p className="small muted">{nPages > 1 ? `${t('pages_n', { n: nPages })}. ${t('page_edited_note')}` : t('add_page_hint')}</p>
-        {error && <div className="alert error" role="alert" data-testid="page-error">{error}</div>}
-      </section>
+      </section>}
+      {error && <div className="alert error" role="alert" data-testid="page-error">{error}</div>}
       <div className="section-title">{t('where_from')}</div>
       {card.modeNote && <div className="alert info" data-testid="mode-note">{card.modeNote}</div>}
 
       <FieldRow<string>
         name="deadline" label={dlLabel} icon={<IconCalendar size={16} />} hero field={card.deadline} page={pg(card.deadline.snippet)} dataValue={card.deadline.value ?? ''}
-        display={card.deadline.value ? <>{formatDateShort(card.deadline.value, L)} <Days iso={card.deadline.value} /></> : null}
+        display={card.deadline.value ? <>{formatDateShort(card.deadline.value, L)} {!done && <Days iso={card.deadline.value} />}</> : null}
         meaning={<Meaning card={card} snippet={card.deadline.snippet} testid="deadline" sentence={card.deadline.value ? t(card.deadline.kind === 'expiry' ? 'mean_expiry' : card.deadline.kind === 'appointment' ? 'mean_appointment' : 'mean_deadline', { date: formatDateShort(card.deadline.value, L) }) : null} />}
         onEdit={(v) => edit({ deadline: { ...card.deadline, value: v, edited: true } })}
         renderEditor={(done, cancel) => <SimpleEditor initial={card.deadline.value ?? ''} type="date" done={done} cancel={cancel} />}
@@ -298,9 +306,9 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       )}
 
 
-      {!limited && <section className="reply" data-testid="reply">
+      {canReadReply(card, limited, saved || !!current.existing) && <section className="reply" data-testid="reply">
         <div className="field-label">{t('draft_reply', { lang: LANG_NAMES[card.reply.docLang] })}</div>
-        <div className="reply-goals" data-testid="reply-goals">
+        {!limited && <div className="reply-goals" data-testid="reply-goals">
           <span className="small muted">{tv11(ul, 'reply_goal_label')}:</span>
           <div className="chip-row">
             {REPLY_GOAL_OPTIONS.map((opt) => (
@@ -308,6 +316,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
                 key={opt.id}
                 type="button"
                 className={`pill-btn ${(card.replyGoal ?? 'default') === opt.id ? 'active' : ''}`}
+                disabled={working || busy}
                 onClick={() => pickGoal(opt.id)}
                 data-testid={`reply-goal-${opt.id}`}
               >
@@ -315,19 +324,19 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
               </button>
             ))}
           </div>
-        </div>
+        </div>}
         <EditableText value={card.reply.docText} onSave={(x) => onChange({ ...card, reply: { ...card.reply, docText: x, edited: true } })} className="reply-text" testid="reply-doc" />
         <div className="row-btns">
           <button className="btn small secondary" onClick={() => copy('doc', card.reply.docText)}>{copied === 'doc' ? t('copied') : t('copy_lang', { lang: LANG_NAMES[card.reply.docLang] })}</button>
-          <button className="btn small ghost" onClick={markReplied} data-testid="mark-replied-btn"><IconCheck size={16} /> {tv11(ul, 'mark_replied')}</button>
+          {!limited && !done && <button className="btn small ghost" disabled={working || busy} onClick={markReplied} data-testid="mark-replied-btn"><IconCheck size={16} /> {tv11(ul, 'mark_replied')}</button>}
         </div>
-        {card.repliedAt && (
+        {(card.repliedAt || card.followUpIso) && (
           <p className="small muted" style={{ margin: '8px 0 0' }} data-testid="replied-log">
-            {tv11(ul, 'replied_on', { date: formatDateShort(new Date(card.repliedAt - new Date(card.repliedAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10), ul) })}
+            {!!card.repliedAt && tv11(ul, 'replied_on', { date: formatDateShort(new Date(card.repliedAt - new Date(card.repliedAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10), ul) })}
             {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
           </p>
         )}
-        {askFollowUp && (
+        {!done && askFollowUp && (
           <div className="followup-box" data-testid="followup-box">
             <span className="small">{tv11(ul, 'followup_prompt')}</span>
             <div className="row-btns" style={{ marginTop: 6 }}>
@@ -387,7 +396,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       <FieldRow<Lang>
         name="docLanguage" label={t('doc_language')} field={card.docLanguage} dataValue={card.docLanguage.value ?? ''}
         display={card.docLanguage.value ? LANG_NAMES[card.docLanguage.value] : null}
-        onEdit={(v) => edit({ docLanguage: { ...card.docLanguage, value: v, edited: true }, reply: { ...card.reply, edited: false } })}
+        onEdit={(v) => edit({ docLanguage: { ...card.docLanguage, value: v, edited: true } })}
         renderEditor={(done, cancel) => (
           <div className="editor">
             <select defaultValue={card.docLanguage.value ?? 'en'} onChange={(e) => done(e.target.value as Lang)} autoFocus>
@@ -408,7 +417,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       <div className="disclaimer bottom" role="note"><IconAlert /> <span>{DISCLAIMER[L]}</span></div>
 
       <div className="actions action-bar">
-        <button className="btn primary" disabled={saved || busy} onClick={async () => { setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
+        <button className="btn primary" disabled={saved || busy || working} onClick={async () => { setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
         <button className="btn secondary" onClick={proOnly(async () => (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), pdfPhotos))} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
         <button className="btn ghost" onClick={onNew} data-testid="new-btn"><IconPlus size={18} /> {t('new_scan')}</button>
       </div>

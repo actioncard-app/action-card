@@ -3,7 +3,7 @@
 import type { ActionCard, Lang, ReplyGoal } from './types';
 import { cardLang } from './types';
 import { formatAmount, formatDate } from './templates';
-import { regenerateActions } from './extract';
+import { regenerateActions, statedAmount } from './extract';
 import { shiftIsoDate } from './renewals';
 
 export interface ReplyGoalOption {
@@ -97,7 +97,7 @@ function goalDraft(goal: Exclude<ReplyGoal, 'default'>, L: Lang, c: Ctx): string
     const T: Record<Lang, string> = {
       en: `Subject: Request for deadline extension (Ref: ${r})\n\nHello,\n\nRegarding your letter (Ref: ${r}${d ? `, deadline ${d}` : ''}${a ? `, amount ${a}` : ''}), I kindly request an extension of the deadline by [14 days / until date] so I can review the details and respond properly.\n\nPlease confirm the new deadline in writing.\n\nKind regards,\n[Your name]`,
       de: `Betreff: Bitte um Fristverlängerung (Az./Ref.: ${r})\n\nSehr geehrte Damen und Herren,\n\nbezüglich Ihres Schreibens (Ref.: ${r}${d ? `, Frist ${d}` : ''}${a ? `, Betrag ${a}` : ''}) bitte ich höflich um eine Fristverlängerung um [14 Tage / bis zum Datum], um die Unterlagen sorgfältig zu prüfen.\n\nBitte bestätigen Sie mir die neue Frist kurz schriftlich.\n\nMit freundlichen Grüßen\n[Ihr Name]`,
-      fr: `Objet : Demande de délai supplémentaire (Réf. : ${r})\n\nMadame, Monsieur,\n\nSuite à votre courrier (réf. : ${r}${d ? `, échéance le ${d}` : ''}${a ? `, montant ${a}` : ''}), je vous prie de bien vouloir m'accorder un délai supplémentaire de [14 jours / jusqu'au date] afin de vérifier les éléments et vous répondre.\n\nMerci de bien vouloir me confirmer la nouvelle date limite par écrit.\n\nCordialement,\n[Votre nom]`,
+      fr: `Objet : Demande de délai supplémentaire (Réf. : ${r})\n\nMadame, Monsieur,\n\nSuite à votre courrier (réf. : ${r}${d ? `, échéance le ${d}` : ''}${a ? `, montant ${a}` : ''}), je vous prie de bien vouloir m'accorder un délai supplémentaire jusqu’au [date] afin de vérifier les éléments et vous répondre.\n\nMerci de bien vouloir me confirmer la nouvelle date limite par écrit.\n\nCordialement,\n[Votre nom]`,
       es: `Asunto: Solicitud de ampliación de plazo (Ref.: ${r})\n\nEstimados señores:\n\nEn relación con su carta (ref.: ${r}${d ? `, fecha límite ${d}` : ''}${a ? `, importe ${a}` : ''}), solicito atentamente una ampliación del plazo de [14 días / hasta la fecha] para poder revisar la documentación y responder correctamente.\n\nLes ruego confirmen la nueva fecha por escrito.\n\nAtentamente,\n[Su nombre]`,
       it: `Oggetto: Richiesta di proroga della scadenza (Rif.: ${r})\n\nGentili Signori,\n\nin riferimento alla vostra comunicazione (rif.: ${r}${d ? `, scadenza ${d}` : ''}${a ? `, importo ${a}` : ''}), chiedo cortesemente una proroga di [14 giorni / fino alla data] per poter verificare i dettagli e rispondere correttamente.\n\nVi prego di confermare per iscritto la nuova scadenza.\n\nCordiali saluti,\n[Il tuo nome]`,
       pt: `Assunto: Pedido de prorrogação de prazo (Ref.: ${r})\n\nExmos. Senhores,\n\nRelativamente à vossa carta (ref.: ${r}${d ? `, prazo ${d}` : ''}${a ? `, valor ${a}` : ''}), venho solicitar o alargamento do prazo em [14 dias / até à data] para poder verificar os detalhes e responder adequadamente.\n\nAgradeço confirmação escrita do novo prazo.\n\nCom os melhores cumprimentos,\n[O seu nome]`,
@@ -158,16 +158,17 @@ export function buildGoalReply(card: ActionCard, goal: ReplyGoal, userUiLang: st
   const docL: Lang = card.reply.docLang || card.docLanguage.value || 'en';
   const userL: Lang = cardLang(userUiLang);
   if (goal === 'default') {
-    const regen = regenerateActions({ ...card, userLanguage: userL, reply: { ...card.reply, docLang: docL, edited: false } });
+    const regen = regenerateActions({ ...card, replyGoal: goal, userLanguage: userL, reply: { ...card.reply, docLang: docL, edited: false } });
     return {
       docLang: regen.reply.docLang,
       docText: regen.reply.docText,
       userText: regen.reply.userText,
     };
   }
+  const amount = statedAmount(card.amount);
   const makeCtx = (L: Lang): Ctx => ({
-    ref: card.reference.value ?? '[reference]',
-    amount: card.amount.value ? formatAmount(card.amount.value, L) : '',
+    ref: card.reference.value || { en: '[reference]', fr: '[référence]', de: '[Aktenzeichen]', it: '[riferimento]', es: '[referencia]', pt: '[referência]' }[L],
+    amount: amount ? formatAmount(amount, L) : '',
     deadline: card.deadline.value ? formatDate(card.deadline.value, L) : '',
   });
   return {

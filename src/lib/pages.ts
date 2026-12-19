@@ -19,7 +19,9 @@ export function combinedConfidence(pages: PageText[]): number | null {
 
 /** Copy every field the user edited from `prev` onto `next` (edits always win over re-extraction). */
 export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
-  const out: ActionCard = { ...next, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
+  const out: ActionCard = { ...next, status: prev.status, title: prev.title, sender: prev.sender,
+    deadlineReminder: prev.deadlineReminder, manual: prev.manual, replyGoal: prev.replyGoal, repliedAt: prev.repliedAt, followUpIso: prev.followUpIso,
+    received: prev.received, payQr: prev.payQr ?? next.payQr, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
   if (prev.docLanguage.edited) out.docLanguage = prev.docLanguage;
   if (prev.docType.edited) out.docType = prev.docType;
   if (prev.deadline.edited) out.deadline = prev.deadline;

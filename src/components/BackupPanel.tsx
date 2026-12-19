@@ -1,11 +1,17 @@
+import { loadRenewals, saveRenewals, allowedStages, type RenewalItem } from '../lib/renewals';
+import { coreLimited } from '../lib/limits';
+import { isNative, scheduleDeadlineReminders, scheduleFollowUpReminder, scheduleRenewalReminders } from '../lib/native';
+import { isCardDone } from '../lib/saved';
+import { tv11 } from '../lib/v11-copy';
+import { formatDate, formatDateShort } from '../lib/templates';
 // Pro extras around saved cards: backup export (Pro), restore (always free) and the all-cards PDF (Pro).
 import { useRef, useState } from 'react';
 import { useT, useLang } from '../lib/i18n';
-import type { Settings } from '../lib/settings';
+import { loadSettings, type Settings } from '../lib/settings';
 import type { SavedCard } from '../lib/types';
 import { cardLang } from '../lib/types';
-import { listCards, saveCard } from '../lib/db';
-import { BackupParseError, exportBackup, mergeSettings, newCards, parseBackup, type BackupFile } from '../lib/backup';
+import { listCards, addRestoredCards } from '../lib/db';
+import { BackupParseError, exportBackup, mergeSettings, newCards, newRenewals, parseBackup, type BackupFile } from '../lib/backup';
 import { Paywall, usePro } from './ProPanel';
 import { PRO_ENABLED } from '../lib/pro';
 import { IconDownload, IconStar } from './Icons';
@@ -21,17 +27,20 @@ function BundleButtonInner({ cards, selected }: { cards: SavedCard[]; selected?:
   const { owned } = usePro();
   const [open, setOpen] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
-  const list = selected?.length ? selected : cards;
+  const list = selected ?? cards;
+  let renewals: RenewalItem[] | null;
+  try { renewals = selected ? [] : loadRenewals(); } catch { renewals = null; }
   const go = async () => {
     if (!owned) { setOpen(true); return; }
     const { exportBundlePdf } = await import('../lib/pdf');
-    await exportBundlePdf(list, cardLang(ul));
+    if (!renewals) return setMsg('Cannot read renewals.');
+    await exportBundlePdf(list, cardLang(ul), renewals);
     setMsg(t('bundle_done', { n: list.length }));
   };
   return (
     <>
-      <button className="btn secondary small" onClick={go} disabled={!list.length} data-testid="bundle-btn">
-        {owned ? <IconDownload size={18} /> : <IconStar size={18} />} {selected?.length ? t('bundle_selected', { n: selected.length }) : t('bundle_btn')}
+      <button className="btn secondary small" onClick={() => go().catch(() => setMsg('Export failed. Check local storage.'))} disabled={!list.length && !renewals?.length} data-testid="bundle-btn">
+        {owned ? <IconDownload size={18} /> : <IconStar size={18} />} {t('bundle_selected', { n: list.length })}{!!renewals?.length && ' + ' + renewals.length + ' ' + tv11(ul, 'renewals_title')}
         {!owned && <span className="pill pro-pill">Pro</span>}
       </button>
       {msg && <p className="small muted" role="status" data-testid="bundle-msg">{msg}</p>}
@@ -52,14 +61,13 @@ function BackupButtonInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const go = async () => {
     if (!owned) { setOpen(true); return; }
-    const { loadSettings } = await import('../lib/settings');
     const cards = await listCards();
     await exportBackup(cards, loadSettings());
     setMsg(t('backup_done', { n: cards.length }));
   };
   return (
     <>
-      <button className="btn secondary small" onClick={go} data-testid="backup-btn">
+      <button className="btn secondary small" onClick={() => go().catch(() => setMsg('Export failed. Check local storage.'))} data-testid="backup-btn">
         {owned ? <IconDownload size={18} /> : <IconStar size={18} />} {t('backup_export')}
         {!owned && <span className="pill pro-pill">Pro</span>}
       </button>
@@ -72,6 +80,10 @@ function BackupButtonInner() {
 /** Restore: always free. Shows what the file holds, adds only cards that are not here yet, never deletes. */
 export function RestoreBox({ settings, onChange, onRestored }: { settings: Settings; onChange: (s: Settings) => void; onRestored?: () => void }) {
   const t = useT();
+  const { owned } = usePro();
+  const ul = useLang();
+  const [renewals, setRenewals] = useState<RenewalItem[]>([]);
+  const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<BackupFile | null>(null);
   const [fresh, setFresh] = useState<SavedCard[]>([]);
@@ -83,17 +95,54 @@ export function RestoreBox({ settings, onChange, onRestored }: { settings: Setti
     try {
       const b = parseBackup(await f.text());
       const have = (await listCards()).map((c) => c.id);
+      setRenewals(newRenewals(b, loadRenewals()));
       setFile(b); setFresh(newCards(b, have));
     } catch (e) {
       setMsg({ text: t(e instanceof BackupParseError ? e.code : 'err_backup_json'), err: true });
     } finally { if (input.current) input.current.value = ''; }
   };
   const apply = async () => {
-    if (!file) return;
-    for (const c of fresh) await saveCard(c);
-    if (withSettings) onChange(mergeSettings(settings, file));
-    setMsg({ text: fresh.length ? t('restore_done', { n: fresh.length }) : t('restore_nothing_new') });
-    setFile(null); setFresh([]); onRestored?.();
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+      const cards = newCards(file, (await listCards()).map(c => c.id));
+      const existing = loadRenewals();
+      const added = newRenewals(file, existing);
+      if (added.length) saveRenewals([...existing, ...added]);
+      try { await addRestoredCards(cards); }
+      catch (error) {
+        // The card transaction rolled back. Undo only this import's renewals.
+        if (added.length) {
+          const ids = new Set(added.map(r => r.id));
+          saveRenewals(loadRenewals().filter(r => !ids.has(r.id)));
+        }
+        throw error;
+      }
+      if (withSettings) onChange(mergeSettings(settings, file));
+      const alerts: Promise<number>[] = [];
+      for (const { card } of cards) {
+        if (isCardDone(card)) continue;
+        const reminder = card.deadlineReminder;
+        if (reminder && reminder.iso === card.deadline.value) {
+          alerts.push(scheduleDeadlineReminders(card, card.title || 'LetterScan',
+            t('rem_soon', { date: formatDate(reminder.iso, card.userLanguage) }), t('rem_today'),
+            coreLimited(owned) ? [3, 0] : reminder.days));
+        }
+        if (card.followUpIso) alerts.push(scheduleFollowUpReminder(card.id, card.followUpIso,
+          card.title || 'LetterScan', tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })));
+      }
+      for (const r of added) {
+        const days = allowedStages(r.reminderDays, coreLimited(owned));
+        if (r.status === 'active' && days.length) alerts.push(scheduleRenewalReminders(r.id, r.actByDate, days, r.title,
+          () => tv11(ul, 'renewal_actby') + ' ' + formatDateShort(r.actByDate, ul)));
+      }
+      const counts = await Promise.all(alerts.map(a => a.catch(() => 0)));
+      const summary = cards.length || added.length ? t('restore_done', { n: cards.length }) : t('restore_nothing_new');
+      setMsg({ text: [summary, tv11(ul, 'renewals_title') + ' + ' + added.length,
+        counts.includes(0) ? (isNative() ? t('rem_none') : tv11(ul, 'web_reminder')) : ''].join(' ') });
+      setFile(null); setFresh([]); onRestored?.();
+    } catch { setMsg({ text: 'Restore incomplete. Check device storage and retry.', err: true }); }
+    finally { setBusy(false); }
   };
   return (
     <div className="restore" data-testid="restore-box">
@@ -102,10 +151,10 @@ export function RestoreBox({ settings, onChange, onRestored }: { settings: Setti
       <p className="small muted">{t('restore_help')}</p>
       {file && (
         <div className="restore-preview" data-testid="restore-preview">
-          <p className="small" data-testid="restore-found">{t('restore_found', { n: file.cards.length, m: fresh.length })}</p>
+          <p className="small" data-testid="restore-found">{t('restore_found', { n: file.cards.length, m: fresh.length })} · {tv11(ul, 'renewals_title')} +{renewals.length}</p>
           <label className="switch small"><input type="checkbox" checked={withSettings} onChange={(e) => setWithSettings(e.target.checked)} data-testid="restore-settings" /><span>{t('restore_settings_too')}</span></label>
           <div className="row-btns">
-            <button className="btn small primary" onClick={apply} data-testid="restore-apply">{fresh.length ? t('restore_add', { n: fresh.length }) : t('got_it')}</button>
+            <button className="btn small primary" disabled={busy} onClick={apply} data-testid="restore-apply">{fresh.length ? t('restore_add', { n: fresh.length }) : t('restore_btn')}</button>
             <button className="btn small ghost" onClick={() => { setFile(null); setFresh([]); }}>{t('cancel')}</button>
           </div>
         </div>

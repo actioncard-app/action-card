@@ -117,6 +117,8 @@ export interface ActionCard {
   replyGoal?: ReplyGoal;
   repliedAt?: number;
   followUpIso?: string | null;
+  /** Present only for a deadline the user explicitly asked to be reminded about. */
+  deadlineReminder?: { iso: string; days: number[] };
   /** True when added manually from the Paperwork Dashboard without a photo scan. */
   manual?: boolean;
 }

@@ -1,11 +1,9 @@
+import { tv11 } from '../lib/v11-copy';
 import { useState } from 'react';
 import { isNative } from '../lib/native';
 import { VoicePanel } from './VoicePanel';
 import { DEFAULT_MODEL, type Settings } from '../lib/settings';
 import { LANGS, LANG_NAMES, EXTRA_LANGS, UI_LANGS, UI_LANG_NAMES, type Lang, type ReadLang, type UiLangCode } from '../lib/types';
-import { clearAll, listCards } from '../lib/db';
-import { cancelCardReminders, cancelRenewalReminders } from '../lib/native';
-import { clearRenewals, loadRenewals } from '../lib/renewals';
 import type { AppLockConfig } from '../lib/applock';
 import { PrivacyLockPanel } from './LockScreen';
 import { IconGlobe, IconSpark, IconShield, IconInfo } from './Icons';
@@ -20,11 +18,12 @@ import { AI_ENABLED, aiAvailable } from '../lib/ai-flag';
 // iOS app opens them in Safari instead of navigating its own web view away.
 const SITE = 'https://actioncard-app.github.io/action-card/';
 
-export default function SettingsScreen({ settings, onChange, onShowIntro, onLockChange, onLockNow }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void; onLockChange?: (cfg: AppLockConfig) => void; onLockNow?: () => void }) {
+export default function SettingsScreen({ settings, onChange, onShowIntro, lockCfg, onClear, onLockChange, onLockNow }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void; lockCfg: AppLockConfig; onClear: () => Promise<void>; onLockChange: (cfg: AppLockConfig) => void; onLockNow: () => void }) {
   const t = useT();
   const [key, setKey] = useState(settings.xaiKey);
   const [model, setModel] = useState(settings.xaiModel);
   const [msg, setMsg] = useState<string | null>(null);
+  const [clearMsg, setClearMsg] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [askConsent, setAskConsent] = useState(false);
   const aiOn = settings.aiEnabled && !!settings.aiConsent;
@@ -88,10 +87,11 @@ export default function SettingsScreen({ settings, onChange, onShowIntro, onLock
           <button className="btn small primary" onClick={() => { onChange({ ...settings, xaiKey: key.trim(), xaiModel: model.trim() || DEFAULT_MODEL }); setMsg(t('key_saved')); }} data-testid="ai-save">{t('save_key')}</button>
           <button className="btn small ghost" onClick={() => { setKey(''); onChange({ ...settings, xaiKey: '', aiEnabled: false }); setMsg(t('key_removed')); }}>{t('remove_key')}</button>
         </div>
-        {msg && <p className="small muted">{msg}</p>}
+
       </section>}
 
-      <PrivacyLockPanel userLanguage={settings.userLanguage} onLockChange={(cfg) => onLockChange?.(cfg)} onLockNow={() => onLockNow?.()} />
+      {msg && <p role="status">{msg}</p>}
+      <PrivacyLockPanel userLanguage={settings.userLanguage} cfg={lockCfg} onLockChange={onLockChange} onLockNow={onLockNow} />
 
       <section className="panel">
         <div className="panel-head"><span className="panel-ic" aria-hidden><IconShield /></span><div className="panel-title">{t('privacy')}</div></div>
@@ -103,13 +103,17 @@ export default function SettingsScreen({ settings, onChange, onShowIntro, onLock
           <li>{t(isNative() ? 'privacy_3_app' : 'privacy_3')}</li>
           {PRO_ENABLED && <li>{t('pro_privacy')}</li>}
         </ul>
+        {clearMsg && <p role="status">{clearMsg}</p>}
         {confirmClear ? (
           <div className="row-btns">
-            <button className="btn small danger" onClick={async () => { const existingCards = await listCards().catch(() => []); await Promise.all(existingCards.map((c) => cancelCardReminders(c.id).catch(() => {}))); const existingRenewals = loadRenewals(); await Promise.all(existingRenewals.map((r) => cancelRenewalReminders(r.id).catch(() => {}))); clearRenewals(); await clearAll(); setConfirmClear(false); setMsg(t('all_deleted')); }}>{t('delete_all_yes')}</button>
+            <button className="btn small danger" data-testid="clear-confirm" onClick={async () => {
+              try { await onClear(); setConfirmClear(false); setClearMsg(t('all_deleted') + ' · ' + tv11(settings.userLanguage, 'renewals_title') + ' 0'); }
+              catch { setClearMsg('Could not complete deletion. Check device storage and notifications.'); }
+            }}>{t('delete_all_yes')} · {tv11(settings.userLanguage, 'clear_all')}</button>
             <button className="btn small ghost" onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
           </div>
         ) : (
-          <button className="btn small ghost" onClick={() => setConfirmClear(true)}>{t('delete_all')}</button>
+          <button className="btn small ghost" data-testid="clear-all" onClick={() => setConfirmClear(true)}>{tv11(settings.userLanguage, 'clear_all')}…</button>
         )}
       </section>
 

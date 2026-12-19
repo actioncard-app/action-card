@@ -3,7 +3,7 @@
 import type { ActionCard } from './types';
 
 const KEY = 'action-card-current';
-export interface SessionCard { card: ActionCard; thumbnail: string; photo?: Blob; morePhotos?: Blob[]; saved: boolean }
+export interface SessionCard { card: ActionCard; thumbnail: string; photo?: Blob; morePhotos?: Blob[]; saved: boolean; existing?: boolean }
 
 const toDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
 function fromDataUrl(u: unknown): Blob | undefined {
@@ -14,15 +14,18 @@ function fromDataUrl(u: unknown): Blob | undefined {
   return new Blob([bytes], { type: head.slice(5).split(';')[0] || 'image/jpeg' });
 }
 
+let revision = 0;
 export async function rememberCurrent(c: SessionCard | null): Promise<void> {
+  const ticket = ++revision;
   try {
     if (!c) { sessionStorage.removeItem(KEY); return; }
-    const base = { card: c.card, thumbnail: c.thumbnail, saved: c.saved };
+    const base = { card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
     let photo: string | undefined, morePhotos: string[] | undefined;
     try {
       photo = c.photo ? await toDataUrl(c.photo) : undefined;
       morePhotos = c.morePhotos ? await Promise.all(c.morePhotos.map(toDataUrl)) : undefined;
     } catch { photo = undefined; morePhotos = undefined; }
+    if (ticket !== revision) return;
     try { sessionStorage.setItem(KEY, JSON.stringify({ ...base, photo, morePhotos })); }
     catch { sessionStorage.setItem(KEY, JSON.stringify(base)); } // quota: keep the card without the big photos
   } catch { /* storage unavailable (private mode quirks): nothing to restore later */ }
@@ -39,7 +42,7 @@ export function restoreCurrent(): SessionCard | null {
     const v = JSON.parse(raw);
     if (!v?.card?.id) return null;
     const more = Array.isArray(v.morePhotos) ? v.morePhotos.map(fromDataUrl).filter(Boolean) as Blob[] : undefined;
-    return { card: v.card, thumbnail: v.thumbnail, photo: fromDataUrl(v.photo), morePhotos: more?.length ? more : undefined, saved: !!v.saved };
+    return { card: v.card, thumbnail: v.thumbnail, photo: fromDataUrl(v.photo), morePhotos: more?.length ? more : undefined, saved: !!v.saved, existing: !!v.existing };
   } catch { return null; }
 }
 

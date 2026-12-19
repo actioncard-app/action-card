@@ -5,6 +5,8 @@ import { proOwnedCached } from './pro';
 import type { ActionCard, ReadLang, UiLangCode } from './types';
 import { makeT } from './i18n';
 import { moneyDirection } from './trust';
+import { isCardDone, cardStatus } from './saved';
+import { statusLabel } from './v11-copy';
 import { daysUntil } from './extract';
 import { formatDateShort, formatAmount, formatMoney, typeLabelUi } from './templates';
 
@@ -128,7 +130,7 @@ export function easySentences(card: ActionCard, lang: UiLangCode): string[] {
   if (card.deadline.value) {
     const d = daysUntil(card.deadline.value);
     out.push(t(card.deadline.kind === 'appointment' ? 'easy_appointment' : card.deadline.kind === 'expiry' ? 'easy_expiry' : 'easy_deadline', { date: formatDateShort(card.deadline.value, lang) }));
-    out.push(d < 0 ? t('easy_past') : d === 0 ? t('easy_today') : t('easy_days', { n: d }));
+    out.push(isCardDone(card) ? statusLabel(cardStatus(card), lang) : d < 0 ? t('easy_past') : d === 0 ? t('easy_today') : t('easy_days', { n: d }));
   } else out.push(t('easy_no_deadline'));
   if (card.amount.value) {
     const money = formatAmount(card.amount.value, lang);
@@ -137,7 +139,7 @@ export function easySentences(card: ActionCard, lang: UiLangCode): string[] {
   }
   if (card.reference.value) out.push(t('easy_ref', { ref: card.reference.value }));
   // The next-step wording exists only in the card language; do not mix it into another language.
-  if (lang === card.userLanguage) out.push(t('easy_todo', { action: card.nextAction.text.replace(/\s+/g, ' ').trim() }));
+  if (!isCardDone(card) && lang === card.userLanguage) out.push(t('easy_todo', { action: card.nextAction.text.replace(/\s+/g, ' ').trim() }));
   out.push(t('easy_check'));
   return out;
 }

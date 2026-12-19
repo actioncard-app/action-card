@@ -1,5 +1,6 @@
 // Local offline Renewal & Expiry Tracker (passports, visas, residence/work permits, driver's licenses, insurance, leases, contracts).
 // Stored on-device in localStorage so existing IndexedDB card storage stays untouched and backward compatible.
+import { fold, icsEscape } from './share';
 import { daysUntil } from './extract';
 import type { Store } from './limits';
 
@@ -76,27 +77,41 @@ export function defaultActByDate(expiryIso: string, category: RenewalCategory): 
 export const renewalTargetIso = (item: Pick<RenewalItem, 'actByDate' | 'expiryDate'>): string =>
   item.actByDate || item.expiryDate;
 
+export function validDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+export function validRenewal(value: unknown): value is RenewalItem {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as RenewalItem;
+  return typeof r.id === 'string' && !!r.id.trim() && !/[\r\n]/.test(r.id)
+    && Number.isSafeInteger(r.createdAt) && r.createdAt >= 0 && r.createdAt < 8640000000000000
+    && typeof r.title === 'string' && !!r.title.trim() && RENEWAL_CATEGORIES.includes(r.category)
+    && [r.notes, r.issuer, r.documentNumber].every(v => v === undefined || typeof v === 'string')
+    && validDate(r.expiryDate) && validDate(r.actByDate) && r.actByDate <= r.expiryDate
+    && (r.status === 'active' || r.status === 'renewed') && Array.isArray(r.reminderDays)
+    && new Set(r.reminderDays).size === r.reminderDays.length
+    && r.reminderDays.every(n => (RENEWAL_REMINDER_DAYS as readonly number[]).includes(n));
+}
+
+export function allowedStages(days: number[], limited: boolean) {
+  return limited ? days.filter(d => FREE_RENEWAL_REMINDER_DAYS.includes(d)) : days;
+}
+
 export function loadRenewals(s: Store | null = defaultStore()): RenewalItem[] {
-  try {
-    const raw = s?.getItem(KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((x): x is RenewalItem =>
-      x && typeof x.id === 'string' && typeof x.title === 'string' && typeof x.expiryDate === 'string',
-    ).map((x) => ({
-      ...x,
-      actByDate: typeof x.actByDate === 'string' && x.actByDate ? x.actByDate : defaultActByDate(x.expiryDate, x.category ?? 'contract'),
-      reminderDays: Array.isArray(x.reminderDays) ? x.reminderDays.filter((n: unknown): n is number => typeof n === 'number' && n >= 0) : [...FREE_RENEWAL_REMINDER_DAYS],
-      status: x.status === 'renewed' ? 'renewed' : 'active',
-    }));
-  } catch {
-    return [];
-  }
+  if (!s) throw new Error('Renewal storage unavailable');
+  const raw = s.getItem(KEY);
+  if (raw === null) return [];
+  const items: unknown = JSON.parse(raw);
+  if (!Array.isArray(items) || !items.every(validRenewal)) throw new Error('Invalid renewal data');
+  return items;
 }
 
 export function saveRenewals(items: RenewalItem[], s: Store | null = defaultStore()): void {
-  try { s?.setItem(KEY, JSON.stringify(items)); } catch { /* private mode */ }
+  if (!s || !items.every(validRenewal)) throw new Error('Cannot store renewals');
+  s.setItem(KEY, JSON.stringify(items));
 }
 
 export function upsertRenewal(item: RenewalItem, s: Store | null = defaultStore()): RenewalItem[] {
@@ -120,7 +135,7 @@ export function setRenewalStatus(id: string, status: RenewalStatus, s: Store | n
 }
 
 export function clearRenewals(s: Store | null = defaultStore()): void {
-  try { s?.setItem(KEY, '[]'); } catch { /* private mode */ }
+  saveRenewals([], s);
 }
 
 export function groupRenewals(items: RenewalItem[], now = new Date()): {
@@ -140,16 +155,12 @@ export function groupRenewals(items: RenewalItem[], now = new Date()): {
 
 /** Generate an offline .ics calendar file for a renewal's Act-by and Expiry dates (web fallback for native notifications). */
 export function buildRenewalIcs(item: RenewalItem): string {
-  const esc = (s: string) => s.replace(/[\\;,]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
   const compact = (iso: string) => iso.replace(/-/g, '');
   const nextDay = (iso: string) => compact(shiftIsoDate(iso, 1));
   const nowStamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
   const desc = [
-    item.issuer ? `Issuer: ${item.issuer}` : '',
-    item.documentNumber ? `Document #: ${item.documentNumber}` : '',
     `Expiry: ${item.expiryDate}`,
     `Act by: ${item.actByDate}`,
-    item.notes ?? '',
   ].filter(Boolean).join('\n');
 
   const events = [
@@ -163,14 +174,17 @@ export function buildRenewalIcs(item: RenewalItem): string {
     'PRODID:-//LetterScan//Renewal Tracker//EN',
     ...events.flatMap((ev) => [
       'BEGIN:VEVENT',
-      `UID:${ev.uid}`,
+      `UID:${icsEscape(ev.uid)}`,
       `DTSTAMP:${nowStamp}`,
       `DTSTART;VALUE=DATE:${compact(ev.date)}`,
       `DTEND;VALUE=DATE:${nextDay(ev.date)}`,
-      `SUMMARY:${esc(ev.summary)}`,
-      `DESCRIPTION:${esc(desc)}`,
+      `SUMMARY:${icsEscape(ev.summary)}`,
+      `DESCRIPTION:${icsEscape(desc)}`,
+      ...(ev.date === item.actByDate ? item.reminderDays.flatMap(days => [
+        'BEGIN:VALARM', `TRIGGER:-P${days}D`, 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(ev.summary)}`, 'END:VALARM',
+      ]) : []),
       'END:VEVENT',
     ]),
     'END:VCALENDAR',
-  ].join('\r\n');
+  ].map(fold).join('\r\n') + '\r\n';
 }

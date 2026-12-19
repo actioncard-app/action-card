@@ -1,3 +1,18 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import App from '../src/App';
+import CardView from '../src/components/CardView';
+import { PrivacyLockPanel } from '../src/components/LockScreen';
+import { buildBackup, parseBackup, newCards, newRenewals } from '../src/lib/backup';
+import { DEFAULT_SETTINGS } from '../src/lib/settings';
+import { cardToPdf, cardsToPdf } from '../src/lib/pdf';
+import { extractRules, regenerateActions } from '../src/lib/extract';
+import { applyReceived } from '../src/lib/receipt';
+import { keepEdits } from '../src/lib/pages';
+import { allowedStages, validRenewal } from '../src/lib/renewals';
+import { cancelAllReminders, reconcileCardReminders, checkBiometricAvailable } from '../src/lib/native';
+import { retryDelay, hashPasscode } from '../src/lib/applock';
+import { parseManualAmount, canReadReply } from '../src/lib/saved';
 // Unit tests for LetterScan v1.1 offline Pro features & the 3 Astra bug fixes.
 import {
   canAddRenewal,
@@ -288,7 +303,7 @@ async function main() {
       isValidPasscode('1234') && isValidPasscode('123456') && !isValidPasscode('123') && !isValidPasscode('12a4') && !isValidPasscode('12345'));
 
     const cfg = await enableAppLock('2580', { biometrics: true, lockOnBackground: true }, s);
-    ok('enableAppLock stores salted hash, never plaintext', cfg.enabled && cfg.digits === 4 && cfg.hash !== '2580' && !cfg.hash.includes('2580') && cfg.salt.length >= 16);
+    ok('enableAppLock stores salted hash, never plaintext', cfg.enabled && cfg.digits === 4 && /^pbkdf2-v1:[0-9a-f]{64}$/.test(cfg.hash) && !('pin' in cfg) && !('code' in cfg) && cfg.salt.length >= 16);
     ok('verifyPasscode accepts right PIN and rejects wrong PIN',
       (await verifyPasscode('2580', s)) === true &&
       (await verifyPasscode('0000', s)) === false &&
@@ -307,6 +322,163 @@ async function main() {
 
     disableAppLock(s);
     ok('disableAppLock disables lock cleanly', loadAppLock(s).enabled === false);
+  }
+
+
+  const throws = (work: () => unknown) => { try { work(); return false; } catch { return true; } };
+  {
+    for (const raw of ['1', 'xQz', '!?', 'ZZZZ', '... 1 !']) {
+      ok('No charge for noise ' + raw, !shouldCountScan(extractRules(raw, { userLanguage: 'en', ocrConfidence: 5 }).ocrText));
+    }
+    for (const raw of ['Pay £5', 'Due 15/05', 'Paid', '发票']) ok('Short document ' + raw, shouldCountScan(raw));
+    for (const raw of ['1,234.56', '1.234,56', '1234.56', '1234,56']) ok('Parse ' + raw, parseManualAmount(raw) === 1234.56);
+    for (const raw of ['-1', '0', '1,23,4', 'junk', '0.00']) ok('Reject ' + raw, parseManualAmount(raw) === null);
+    const manual = createManualSavedCard({ title: 'Test', amount: 1234.56, docType: 'utility_bill', userLanguage: 'en', deadlineIso: '2020-01-01' });
+    ok('Manual card initialized with reply', !!manual.card.reply.docText);
+    ok('Localized amount search', filterCards([manual], 'all', '1.234,56').length === 1);
+    const prev: ActionCard = { ...manual.card, status: 'paid', sender: 'Office', replyGoal: 'installments', repliedAt: 123, followUpIso: '2027-01-05' };
+    const merged = keepEdits(prev, makeCard('other', null).card);
+    for (const key of ['status','title','sender','manual','replyGoal','repliedAt','followUpIso'] as const) ok('keepEdits ' + key, merged[key] === prev[key]);
+    const html = renderToStaticMarkup(createElement(CardView, {
+      current: { ...manual, saved: true, card: prev }, onSteps: async () => {}, onChange() {}, onSave: async () => {}, onNew() {},
+    }));
+    ok('Paid manual CardView suppresses deadlines and photo controls', !/summary-days|days-left|remind-btn|add-page-btn|class="thumb"/.test(html));
+    ok('Paid PDF includes status without overdue count', cardToPdf(prev).output().includes('Paid') && !cardToPdf(prev).output().includes('days ago'));
+    const waiting = makeCard('wait', '2030-01-01', { status: 'waiting', followUpIso: '2024-02-29' });
+    const now = new Date(2025, 1, 1);
+    ok('Waiting follow-up surfaces without inflating needs action', groupCards([waiting], now).overdue.length === 1 && dashboardGroups([waiting], now).overdueCount === 0);
+    ok('Lapsed user retains saved drafts and history', canReadReply(prev, true, true) && canReadReply({ ...prev, reply: { ...prev.reply, edited: true } }, true, false));
+    ok('New Free scan still gates templates', !canReadReply(manual.card, true, false));
+    const changed = regenerateActions({ ...prev, docLanguage: { ...prev.docLanguage, value: 'fr' }, amount: { ...prev.amount, value: { amount: 55, currency: 'EUR' } } });
+    ok('Goal, amount and language stay synchronized', changed.reply.docLang === 'fr' && changed.reply.docText.includes('55') && changed.reply.docText.includes('Objet') && !changed.reply.edited);
+    const uncertain = { ...prev, amount: { ...prev.amount, edited: false, confidence: 'low' as const } };
+    ok('Uncertain money omitted from replies', !buildGoalReply(uncertain, 'installments', 'en').docText.includes('234'));
+    ok('Hand edits survive regeneration', regenerateActions({ ...changed, reply: { ...changed.reply, edited: true, docText: 'mine' } }).reply.docText === 'mine');
+  }
+
+  {
+    const renewal: RenewalItem = { id: 'visa', title: 'Travel permit', createdAt: 1, status: 'active', category: 'visa',
+      actByDate: '2028-03-01', expiryDate: '2028-06-01', reminderDays: [180, 30, 7], documentNumber: 'omit-number', notes: 'omit-notes' };
+    let writes = 0;
+    const unreadable = { getItem() { throw Error(); }, setItem() { writes++; } };
+    const full = { getItem: () => null, setItem() { throw Error(); } };
+    ok('Read failure never overwrites renewals', throws(() => upsertRenewal(renewal, unreadable)) && !writes);
+    ok('Quota failure is visible', throws(() => upsertRenewal(renewal, full)));
+    ok('Corrupt array rejected before write', throws(() => upsertRenewal(renewal, { getItem: () => '[null]', setItem() { writes++; } })) && !writes);
+    ok('Act-by validation', !validRenewal({ ...renewal, actByDate: '2028-06-02' }) && validRenewal({ ...renewal, actByDate: renewal.expiryDate }));
+    ok('Empty selection and Free stages', !allowedStages([], false).length && allowedStages(renewal.reminderDays, true).join() === '30,7');
+    const ics = buildRenewalIcs({ ...renewal, title: 'é🚀'.repeat(60) + ',;\\\r\ntext' });
+    ok('RFC folding by octet and final CRLF', ics.endsWith('\r\n') && ics.split('\r\n').every(line => new TextEncoder().encode(line).length <= 75));
+    ok('Calendar escaping and privacy', ics.replace(/\r\n /g, '').includes('\\,\\;\\\\\\ntext') && !ics.includes('omit-'));
+    ok('Exactly selected alarms', (ics.match(/BEGIN:VALARM/g) ?? []).length === 3 && ics.includes('TRIGGER:-P180D') && !buildRenewalIcs({ ...renewal, reminderDays: [] }).includes('VALARM'));
+    const saved = makeCard('v1', null);
+    const requested = makeCard('opt-in', '2032-06-03');
+    requested.card.deadlineReminder = { iso: '2032-06-03', days: [3, 0] };
+    const optIn = parseBackup(JSON.stringify(await buildBackup([requested], DEFAULT_SETTINGS)));
+    ok('Deadline reminder choice survives restore', newCards(optIn, [])[0].card.deadlineReminder?.days.join() === '3,0');
+    saved.photo = new Blob(['sample'], { type: 'image/jpeg' });
+    const file = await buildBackup([saved], DEFAULT_SETTINGS, new Date(), [renewal]);
+    const restored = parseBackup(JSON.stringify(file));
+    ok('Backup includes renewals and photo', restored.renewals[0].notes === renewal.notes && await newCards(restored, [])[0].photo?.text() === 'sample');
+    ok('Merge by ID without duplicate or overwrite', !newRenewals(restored, [renewal]).length && newRenewals({ ...restored, renewals: [renewal, renewal] }, []).length === 1);
+    ok('Old backup without renewals', !parseBackup(JSON.stringify({ ...file, renewals: undefined })).renewals.length);
+    ok('Combined PDF contains renewals', cardsToPdf([saved], 'en', new Date(), [renewal]).output().includes(renewal.title));
+    for (const patch of [{status:'unknown'}, {manual:1}, {replyGoal:'bad'}, {repliedAt:-1}, {followUpIso:'2025-02-29'}, {deadline:{}}, {docType:{value:'bad'}}, {reply:{}}, {datesSeen:[null]}, {pages:[{}]}, {amount:{value:'NaN'}}]) {
+      ok('Reject malformed card ' + Object.keys(patch)[0], throws(() => parseBackup(JSON.stringify({ ...file, cards: [{ ...saved, photo: undefined, card: { ...saved.card, ...patch } }] }))));
+    }
+    for (const patch of [{category:'foo'}, {status:'bad'}, {expiryDate:'2028-02-31'}, {reminderDays:[8]}, {actByDate:'2030-01-01'}]) {
+      ok('Reject malformed renewal ' + Object.keys(patch)[0], throws(() => parseBackup(JSON.stringify({ ...file, renewals: [{ ...renewal, ...patch }] }))));
+    }
+    ok('Unreadable lock fails closed', loadAppLock(unreadable).enabled && !await verifyPasscode('1234', unreadable));
+    ok('Lock setup propagates write errors', await enableAppLock('1234', {}, full).then(() => false, () => true));
+  }
+
+  {
+    const s = memStore(), key = 'letterscan.applock.v1';
+    s.setItem(key, '{');
+    ok('Malformed lock requires recovery', loadAppLock(s).unreadable === true && !await verifyPasscode('1234', s));
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: s });
+    try {
+      const html = renderToStaticMarkup(createElement(App));
+      ok('Locked App renders no background', html.includes('lock-screen') && html.includes('forgot-pin') && !html.includes('tab-scan'));
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+      else Reflect.deleteProperty(globalThis, 'localStorage');
+    }
+    const cfg = await enableAppLock('1234', {}, s);
+    ok('New algorithm persisted', loadAppLock(s).algorithm === 'pbkdf2-v1');
+    const panel = renderToStaticMarkup(createElement(PrivacyLockPanel, { cfg, userLanguage: 'en', onLockNow() {}, onLockChange() {} }));
+    ok('Lock now exposed, unsupported biometrics hidden', panel.includes('applock-now-btn') && !panel.includes('applock-bio-toggle') && !(await checkBiometricAvailable()).available);
+    await verifyPasscode('1111', s);
+    ok('Backoff survives reload and blocks immediate retry', loadAppLock(s).retryAt! > Date.now() && !await verifyPasscode('1234', s) && retryDelay(2) > retryDelay(1) && retryDelay(100) === 60000);
+    const oldSha = await hashPasscode('1234', cfg.salt, 'sha256');
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'crypto')!;
+    try {
+      Object.defineProperty(globalThis, 'crypto', { configurable: true, value: {} });
+      s.setItem(key, JSON.stringify(cfg));
+      ok('Portable verification matches WebCrypto', await verifyPasscode('1234', s));
+      s.setItem(key, JSON.stringify({ ...cfg, algorithm: undefined, hash: oldSha }));
+      ok('Legacy SHA verified without subtle', await verifyPasscode('1234', s));
+    } finally { Object.defineProperty(globalThis, 'crypto', descriptor); }
+    s.setItem(key, JSON.stringify({ ...cfg, algorithm: undefined, hash: await hashPasscode('1234', cfg.salt, 'fb') }));
+    ok('Legacy fallback verified with subtle present', await verifyPasscode('1234', s));
+    s.setItem(key, JSON.stringify({ ...cfg, algorithm: 'fb' }));
+    ok('Algorithm mismatch fails closed', loadAppLock(s).unreadable === true);
+  }
+
+  {
+    type Alert = Parameters<NotifDriver['schedule']>[0]['notifications'][number];
+    const pending = new Map<number, Alert>(), cancelled: number[] = [];
+    const granted = async () => ({ display: 'granted' });
+    const driver: NotifDriver = {
+      checkPermissions: granted, requestPermissions: granted,
+      getPending: async () => ({ notifications: [...pending.values()] }),
+      schedule: async ({ notifications }) => { for (const n of notifications) pending.set(n.id, n); },
+      cancel: async ({ notifications }) => { for (const { id } of notifications) { cancelled.push(id); pending.delete(id); } },
+    };
+    setNotifDriverForTests(driver);
+    const old = makeCard('upgrade-example', '2030-01-01', { followUpIso: '2030-01-02' }).card;
+    let hash = 7;
+    for (const c of old.id) hash = (31 * hash + c.charCodeAt(0)) | 0;
+    const legacy = Math.abs(hash) % 1_000_000 * 10 + 1;
+    const follow = notifIdsForKey('followup:' + old.id)[0];
+    old.deadline.calc = { anchor: 'receipt', ruleSnippet: 'within 7 days', n: 7, unit: 'day', business: false, direction: 'after', base: null, resultIso: null };
+    await reconcileCardReminders(old, applyReceived(old, '2030-02-01', 'DE'));
+    ok('Receipt recalculation preserves follow-up cancellation scope', cancelled.includes(legacy) && !cancelled.includes(follow));
+    cancelled.length = 0;
+    await reconcileCardReminders(old, { ...old, deadline: { ...old.deadline, value: '2031-01-01' } });
+    ok('Deadline edit cancels independent v1 IDs but keeps follow-up', cancelled.includes(legacy) && cancelled.includes(legacy + 5) && !cancelled.includes(follow));
+    cancelled.length = 0;
+    await reconcileCardReminders(old, { ...old, followUpIso: null });
+    ok('No reminder only cancels follow-up', cancelled.includes(follow) && !cancelled.includes(legacy));
+    for (const status of ['paid', 'resolved'] as const) {
+      cancelled.length = 0;
+      await reconcileCardReminders(old, { ...old, status });
+      ok('Completion cancels both generations ' + status, cancelled.includes(legacy) && cancelled.includes(follow) && cancelled.includes(notifIdsForKey(old.id)[0]));
+    }
+    cancelled.length = 0;
+    await reconcileCardReminders(undefined, makeCard('new', null).card, old.id);
+    ok('Replacement cancels legacy and follow-up', cancelled.includes(legacy) && cancelled.includes(follow));
+    const now = +new Date(2029, 11, 30, 12);
+    ok('Short lead time gets a future alert', await scheduleRenewalReminders('soon', '2030-01-01', [30,7], 'Soon', String, now) === 1);
+    ok('No stages means no alert', await scheduleRenewalReminders('soon', '2030-01-01', [], 'Soon', String, now) === 0 && !pending.size);
+    await scheduleFollowUpReminder('Aa', '2030-01-01', 'A', '', now);
+    await scheduleFollowUpReminder('BB', '2030-01-01', 'B', '', now);
+    ok('Hash collisions do not replace another owner', pending.size === 2);
+    await cancelCardReminders('Aa');
+    ok('Colliding owners cancel independently', pending.size === 1 && [...pending.values()][0].title === 'B');
+    await cancelAllReminders();
+    await Promise.all(Array.from({ length: 100 }, (_, i) => scheduleFollowUpReminder('id-' + i, shiftIsoDate('2030-01-01', 99 - i), 'test', 'body', now)));
+    ok('64 soonest retained out of 100', pending.size === 64 && Math.max(...[...pending.values()].map(p => +p.schedule.at)) === +new Date(2030, 0, 64, 9));
+    await cancelAllReminders();
+    ok('Clear includes unsaved alerts', pending.size === 0);
+    setNotifDriverForTests({ ...driver, schedule: async () => {} });
+    ok('Unconfirmed schedule does not report success', !await scheduleFollowUpReminder('missing', '2030-01-01', '', '', now));
+    setNotifDriverForTests({ ...driver, requestPermissions: async () => ({ display: 'denied' }), checkPermissions: async () => ({ display: 'denied' }) });
+    ok('Permission denied returns zero', !await scheduleFollowUpReminder('denied', '2030-01-01', '', '', now));
+    setNotifDriverForTests(null);
+    ok('Web returns zero', !await scheduleFollowUpReminder('web', '2030-01-01', '', '', now));
   }
 
   console.log(`v11-unit: ${pass} passed, ${fail} failed`);
