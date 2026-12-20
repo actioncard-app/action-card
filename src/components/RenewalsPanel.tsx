@@ -57,6 +57,8 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
     limited ? [...FREE_RENEWAL_REMINDER_DAYS] : [...PRO_DEFAULT_RENEWAL_REMINDER_DAYS],
   );
   const [notes, setNotes] = useState('');
+  const [formErr, setFormErr] = useState<string | null>(null);
+  const [titleErr, setTitleErr] = useState<string | null>(null);
 
   useEffect(() => {
     if (!actByTouched && expiryDate) {
@@ -76,6 +78,8 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
     setReminderDays(limited ? [...FREE_RENEWAL_REMINDER_DAYS] : [...PRO_DEFAULT_RENEWAL_REMINDER_DAYS]);
     setNotes('');
     setOpenForm(false);
+    setFormErr(null);
+    setTitleErr(null);
   };
 
   const startAdd = () => {
@@ -84,6 +88,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
       return;
     }
     resetForm();
+    setMsg(null);
     setOpenForm(true);
   };
 
@@ -98,6 +103,9 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
     setActByTouched(item.actByDate !== defaultActByDate(item.expiryDate, item.category));
     setReminderDays([...item.reminderDays]);
     setNotes(item.notes ?? '');
+    setFormErr(null);
+    setTitleErr(null);
+    setMsg(null);
     setOpenForm(true);
   };
 
@@ -111,8 +119,11 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
 
   const saveForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !expiryDate) return;
-    if (actByDate > expiryDate) { setMsg(tv11(userLanguage, 'invalid_dates')); return; }
+    if (!title.trim()) { setTitleErr(tv11(userLanguage, 'title_required')); return; }
+    setTitleErr(null);
+    if (!expiryDate) return;
+    if (actByDate > expiryDate) { setFormErr(tv11(userLanguage, 'invalid_dates')); return; }
+    setFormErr(null);
     let stored: RenewalItem[];
     try { stored = loadRenewals(); } catch { return storageError(); }
     if (!stored.some(r => r.id === editingId) && !canAddRenewal(pro.owned, stored.length)) { setWall(true); return; }
@@ -194,6 +205,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
 
       {openForm && (
         <form className="panel v11-form" onSubmit={saveForm} data-testid="renewal-form">
+          {formErr && <div className="alert error small" role="alert" data-testid="renewal-form-error">{formErr}</div>}
           <div className="v11-form-grid">
             <label className="v11-field">
               <span className="small muted">{t('doc_type')}</span>
@@ -205,7 +217,8 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
             </label>
             <label className="v11-field">
               <span className="small muted">{tv11(userLanguage, 'renewal_title')}</span>
-              <input type="text" required value={title} onChange={(e) => setTitle(e.target.value)} placeholder={tv11(userLanguage, 'renewal_title')} data-testid="renewal-title" />
+              <input type="text" value={title} onChange={(e) => { setTitle(e.target.value); setTitleErr(null); }} placeholder={tv11(userLanguage, 'renewal_title')} data-testid="renewal-title" />
+              {titleErr && <span className="small form-error" role="alert" data-testid="renewal-title-error">{titleErr}</span>}
             </label>
             <label className="v11-field">
               <span className="small muted">{tv11(userLanguage, 'renewal_issuer')}</span>

@@ -52,7 +52,7 @@ const pl: Record<Key, string> = {
   ai_consent_title: "Wysyłać tekst dokumentów do xAI?",
   ai_consent_body: "Gdy tryb AI jest włączony, tekst odczytany z każdego skanowanego dokumentu (nigdy zdjęcie) jest wysyłany z tego telefonu do xAI (x.ai) przy użyciu Twojego własnego klucza API, aby model Grok od xAI wypełnił kartę. Dokumenty mogą zawierać dane osobowe, takie jak imiona i nazwiska, adresy i numery spraw. Do tego tekstu mają zastosowanie warunki i polityka prywatności xAI. Nic nie zostanie wysłane, dopóki się nie zgodzisz, a tryb AI możesz wyłączyć w każdej chwili.",
   ai_consent_agree: "Zgadzam się i włączam",
-  about_1_app: "LetterScan 1.0. To nie tłumacz ani porada prawna czy medyczna: aplikacja może się mylić, więc zawsze sprawdzaj oryginalny dokument.",
+  about_1_app: "LetterScan 1.1. To nie tłumacz ani porada prawna czy medyczna: aplikacja może się mylić, więc zawsze sprawdzaj oryginalny dokument.",
   privacy_2_app: "Rozpoznawanie tekstu działa na tym iPhonie, więc aplikacja działa offline.",
   privacy_3_app: "Zdjęcia i zapisane karty zostają w pamięci aplikacji na tym iPhonie.",
   ai_toggle: 'Używaj trybu AI, gdy jest internet', ai_key: 'Klucz API xAI', model: 'Model', save_key: 'Zapisz klucz', remove_key: 'Usuń klucz', key_saved: 'Zapisano na tym telefonie.', key_removed: 'Klucz usunięty.',

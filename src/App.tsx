@@ -403,7 +403,14 @@ export default function App() {
         {tab === 'settings' && <SettingsScreen lockCfg={lockCfg} onLockChange={setLockCfg} onLockNow={() => setLocked(true)} onClear={clearData} settings={settings} onChange={updateSettings} onShowIntro={() => { setIntroSeen(false); setCurrent(null); setTab('scan'); }} />}
       </main>
       <nav className="tabs" aria-label={t('nav_main')}>
-        <button className={tab === 'scan' ? 'active' : ''} aria-current={tab === 'scan' ? 'page' : undefined} onClick={() => setTab('scan')} data-testid="tab-scan"><span className="tab-ic"><IconCamera /></span>{t('tab_scan')}</button>
+        <button className={tab === 'scan' ? 'active' : ''} aria-current={tab === 'scan' ? 'page' : undefined} onClick={() => {
+          // a saved card opens inside the Scan tab, so tapping Scan must close it and show the scan home
+          if (cardOpen && cameFrom === 'history') {
+            setCurrent(null); setCameFrom('scan'); setError(null);
+            if (history.state?.lsCard) { const { lsCard, ...rest } = history.state; history.replaceState(rest, ''); }
+          }
+          setTab('scan');
+        }} data-testid="tab-scan"><span className="tab-ic"><IconCamera /></span>{t('tab_scan')}</button>
         <button className={tab === 'history' ? 'active' : ''} aria-current={tab === 'history' ? 'page' : undefined} onClick={() => setTab('history')} data-testid="tab-history"><span className="tab-ic"><IconStack /></span>{t('tab_saved')}</button>
         <button className={tab === 'settings' ? 'active' : ''} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} data-testid="tab-settings"><span className="tab-ic"><IconGear /></span>{t('tab_settings')}</button>
       </nav>

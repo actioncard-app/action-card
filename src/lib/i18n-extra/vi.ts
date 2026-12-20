@@ -59,7 +59,7 @@ const vi: Record<Key, string> = {
   ai_consent_title: "Gửi văn bản giấy tờ đến xAI?",
   ai_consent_body: "Khi bật chế độ AI, văn bản đọc từ mỗi giấy tờ bạn quét (không bao giờ là ảnh) được gửi từ điện thoại này đến xAI (x.ai) bằng khóa API của bạn, để mô hình Grok của xAI điền thẻ. Giấy tờ có thể chứa thông tin cá nhân như tên, địa chỉ và số tham chiếu. Điều khoản và chính sách quyền riêng tư của xAI áp dụng cho văn bản đó. Không gì được gửi cho đến khi bạn đồng ý, và bạn có thể tắt chế độ AI bất cứ lúc nào.",
   ai_consent_agree: "Đồng ý và bật",
-  about_1_app: "LetterScan 1.0. Không phải công cụ dịch, không phải tư vấn pháp lý hay y tế: ứng dụng có thể sai, vì vậy luôn kiểm tra giấy tờ gốc.",
+  about_1_app: "LetterScan 1.1. Không phải công cụ dịch, không phải tư vấn pháp lý hay y tế: ứng dụng có thể sai, vì vậy luôn kiểm tra giấy tờ gốc.",
   privacy_2_app: "Nhận dạng chữ chạy trên iPhone này, nên ứng dụng hoạt động ngoại tuyến.",
   privacy_3_app: "Ảnh và thẻ đã lưu nằm trong bộ nhớ riêng của ứng dụng trên iPhone này.",
   ai_toggle: "Dùng chế độ AI khi trực tuyến", ai_key: "Khóa API xAI", model: "Mô hình", save_key: "Lưu khóa", remove_key: "Xóa khóa", key_saved: "Đã lưu trên điện thoại này.", key_removed: "Đã xóa khóa.",

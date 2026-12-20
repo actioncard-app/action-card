@@ -52,7 +52,7 @@ const tr: Record<Key, string> = {
   ai_consent_title: "Belge metni xAI'ye gönderilsin mi?",
   ai_consent_body: "Yapay zekâ modu açıkken, taradığınız her belgeden okunan metin (asla fotoğraf değil) kendi API anahtarınızla bu telefondan xAI'ye (x.ai) gönderilir; böylece xAI'nin Grok modeli kartı doldurur. Belgeler ad, adres ve dosya numarası gibi kişisel bilgiler içerebilir. Bu metne xAI'nin koşulları ve gizlilik politikası uygulanır. Siz onaylamadan hiçbir şey gönderilmez ve yapay zekâ modunu istediğiniz zaman kapatabilirsiniz.",
   ai_consent_agree: "Kabul et ve aç",
-  about_1_app: "LetterScan 1.0. Çevirmen değildir, hukuki veya tıbbi tavsiye değildir: yanılabilir, bu yüzden her zaman orijinal belgeyi kontrol edin.",
+  about_1_app: "LetterScan 1.1. Çevirmen değildir, hukuki veya tıbbi tavsiye değildir: yanılabilir, bu yüzden her zaman orijinal belgeyi kontrol edin.",
   privacy_2_app: "Metin tanıma bu iPhone'da çalışır, bu yüzden uygulama çevrimdışı çalışır.",
   privacy_3_app: "Fotoğraflar ve kaydedilen kartlar bu iPhone'da uygulamanın kendi depolamasında kalır.",
   ai_toggle: 'Çevrimiçiyken yapay zekâ modunu kullan', ai_key: 'xAI API anahtarı', model: 'Model', save_key: 'Anahtarı kaydet', remove_key: 'Anahtarı kaldır', key_saved: 'Bu telefona kaydedildi.', key_removed: 'Anahtar kaldırıldı.',

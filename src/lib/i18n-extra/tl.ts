@@ -59,7 +59,7 @@ const tl: Record<Key, string> = {
   ai_consent_title: "Ipadala ang teksto ng dokumento sa xAI?",
   ai_consent_body: "Kapag naka-on ang AI mode, ang tekstong nabasa sa bawat dokumentong i-scan mo (hindi kailanman ang larawan) ay ipapadala mula sa teleponong ito sa xAI (x.ai), gamit ang sarili mong API key, para punan ng Grok model ng xAI ang card. Maaaring may personal na detalye ang mga dokumento tulad ng pangalan, address at reference number. Ang mga tuntunin at patakaran sa privacy ng xAI ang sumasaklaw sa tekstong iyon. Walang ipapadala hangga't hindi ka pumapayag, at puwede mong i-off ang AI mode anumang oras.",
   ai_consent_agree: "Pumayag at i-on",
-  about_1_app: "LetterScan 1.0. Hindi tagasalin, hindi payong legal o medikal: maaari itong magkamali, kaya laging tingnan ang orihinal na dokumento.",
+  about_1_app: "LetterScan 1.1. Hindi tagasalin, hindi payong legal o medikal: maaari itong magkamali, kaya laging tingnan ang orihinal na dokumento.",
   privacy_2_app: "Tumatakbo sa iPhone na ito ang pagbasa ng teksto, kaya gumagana offline ang app.",
   privacy_3_app: "Nananatili ang mga larawan at naka-save na card sa sariling storage ng app sa iPhone na ito.",
   ai_toggle: "Gamitin ang AI mode kapag online", ai_key: "API key ng xAI", model: "Model", save_key: "I-save ang key", remove_key: "Alisin ang key", key_saved: "Naka-save sa teleponong ito.", key_removed: "Inalis ang key.",

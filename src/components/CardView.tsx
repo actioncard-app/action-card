@@ -17,7 +17,7 @@ import { pageOf, pagesOf, textWithMarkers } from '../lib/pages';
 import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
-import { coreLimited } from '../lib/limits';
+import { coreLimited, shouldCountScan } from '../lib/limits';
 import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
 import { canReadReply, cardStatus, isCardDone } from '../lib/saved';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
@@ -149,11 +149,17 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           <img src={thumbnail} alt={t('original_doc')} />
         </button>}
         <div className="card-head">
-          <div className="card-type" data-testid="card-type">{typeLabelUi(type, ul)}</div>
+          <div className="card-type" data-testid="card-type">{card.manual && card.title?.trim() ? card.title : typeLabelUi(type, ul)}</div>
+          {card.manual && card.title?.trim() && <div className="small muted" data-testid="card-manual-type">{typeLabelUi(type, ul)}</div>}
           <div className="small muted">{new Date(card.createdAt).toLocaleString(ul)} · {card.mode === 'ai' && aiAvailable() ? t('mode_ai') : t('mode_rules')}{nPages > 1 && <> · <span className="nowrap" data-testid="page-count">{t('pages_n', { n: nPages })}</span></>}</div>
           {!card.manual && <button className="linklike small" onClick={() => setShowPhoto(!showPhoto)}>{showPhoto ? t('hide_photo') : t('check_photo')}</button>}
         </div>
       </header>
+      {!card.manual && !shouldCountScan(card.ocrText) && (
+        <div className="alert warn hard-to-read" role="alert" data-testid="hard-to-read">
+          <IconAlert /> <span><strong>{tv11(ul, 'hard_to_read')}</strong> {card.ocrText.trim() ? '' : t('note_no_text')}</span>
+        </div>
+      )}
       <SummaryBox card={card} typeLabel={typeLabelUi(type, ul)} date={(i) => formatDateShort(i, ul)} money={(a, c) => formatMoney(a, c, ul)} />
       <section className="todo" aria-label={t('what_to_do')}>
         <div className="todo-chips">
@@ -336,7 +342,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
             {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
           </p>
         )}
-        {!done && askFollowUp && (
+        {!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)) && (
           <div className="followup-box" data-testid="followup-box">
             <span className="small">{tv11(ul, 'followup_prompt')}</span>
             <div className="row-btns" style={{ marginTop: 6 }}>

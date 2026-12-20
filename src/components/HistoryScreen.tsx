@@ -52,12 +52,13 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
       setWall(true);
       return;
     }
+    setManualError('');
     setShowManual(true);
   };
 
   const saveManual = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!mTitle.trim()) return;
+    if (!mTitle.trim()) return setManualError(tv11(userLanguage, 'title_required'));
     if (cards && coreLimited(pro.owned) && !canSaveAnother(pro.owned, cards.length)) {
       setWall(true);
       return;
@@ -204,7 +205,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
               <div className="v11-form-grid">
                 <label className="v11-field">
                   <span className="small muted">{tv11(userLanguage, 'manual_title')}</span>
-                  <input type="text" required value={mTitle} onChange={(e) => setMTitle(e.target.value)} placeholder={tv11(userLanguage, 'manual_title')} data-testid="manual-title" />
+                  <input type="text" value={mTitle} onChange={(e) => { setMTitle(e.target.value); setManualError(''); }} placeholder={tv11(userLanguage, 'manual_title')} data-testid="manual-title" />
                 </label>
                 <label className="v11-field">
                   <span className="small muted">{tv11(userLanguage, 'manual_sender')}</span>
@@ -244,7 +245,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
               </label>
               <div className="row-btns" style={{ marginTop: 12 }}>
                 <button type="submit" className="btn small primary" data-testid="manual-save">{tv11(userLanguage, 'manual_save')}</button>
-                <button type="button" className="btn small ghost" onClick={() => setShowManual(false)}>{t('cancel')}</button>
+                <button type="button" className="btn small ghost" onClick={() => { setShowManual(false); setManualError(''); }} data-testid="manual-cancel">{t('cancel')}</button>
               </div>
             </form>
           )}

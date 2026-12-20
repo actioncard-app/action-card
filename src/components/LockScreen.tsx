@@ -27,11 +27,14 @@ export function LockScreen({
   const [err, setErr] = useState<string | null>(null);
   const [bioAvail, setBioAvail] = useState('none');
   const [retryAt, setRetryAt] = useState(config.retryAt ?? 0);
+  const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!retryAt) return;
+    setNow(Date.now());
+    const tick = setInterval(() => setNow(Date.now()), 250);
     const timer = setTimeout(() => setRetryAt(0), Math.max(0, retryAt - Date.now()));
-    return () => clearTimeout(timer);
+    return () => { clearTimeout(timer); clearInterval(tick); };
   }, [retryAt]);
 
   useEffect(() => {
@@ -92,7 +95,7 @@ export function LockScreen({
           autoFocus
         />
         {config.unreadable && <p role="alert">Cannot read privacy lock. Retry after checking storage or reset this device’s LetterScan data.</p>}
-        {!!retryAt && <p role="status">Please wait before trying again.</p>}
+        {!!retryAt && <p role="status" data-testid="lock-wait">{tv11(userLanguage, 'lock_wait', { n: Math.max(1, Math.ceil((retryAt - now) / 1000)) })}</p>}
         {err && <div className="alert error small" role="alert" data-testid="lock-error">{err}</div>}
         <button type="submit" className="btn primary" disabled={config.unreadable || busy || !!retryAt || code.length !== config.digits} data-testid="lock-unlock-btn">
           {tv11(userLanguage, 'lock_unlock')}
@@ -147,7 +150,7 @@ export function PrivacyLockPanel({
   const finishSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isValidPasscode(pin1, digits)) {
-      setErr(tv11(userLanguage, 'lock_screen_sub', { n: digits }));
+      setErr(tv11(userLanguage, 'lock_setup_short', { n: digits }));
       return;
     }
     if (pin1 !== pin2) {
@@ -211,7 +214,7 @@ export function PrivacyLockPanel({
           </label>
           {err && <div className="alert error small" role="alert" style={{ marginTop: 8 }}>{err}</div>}
           <div className="row-btns" style={{ marginTop: 10 }}>
-            <button type="submit" className="btn small primary" data-testid="applock-save-btn">{tv11(userLanguage, 'manual_save')}</button>
+            <button type="submit" className="btn small primary" data-testid="applock-save-btn">{tv11(userLanguage, 'lock_save_passcode')}</button>
             <button type="button" className="btn small ghost" onClick={() => { setMode('idle'); setPin1(''); setPin2(''); setErr(null); }}>{t('cancel')}</button>
           </div>
         </form>

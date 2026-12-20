@@ -41,7 +41,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* top bar + bottom tab bar (iOS safe areas) */
 .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between;
   padding: calc(10px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) 10px calc(18px + env(safe-area-inset-left));
-  background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: saturate(1.6) blur(14px); -webkit-backdrop-filter: saturate(1.6) blur(14px); }
+  background: var(--bg); border-bottom: 1px solid var(--line); } /* solid: scrolled text must not show through */
 .brand { display: flex; gap: 10px; align-items: center; font-weight: 750; font-size: 18px; letter-spacing: -.01em; color: var(--ink); }
 .brand img { border-radius: 9px; box-shadow: var(--shadow-sm); }
 .net { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; padding: 5px 10px; border-radius: 99px; font-weight: 650; background: var(--surface); box-shadow: var(--shadow-sm); }
@@ -243,7 +243,12 @@ code { font-family: var(--mono); font-size: 18px; letter-spacing: .01em; }
    context, which would pin the fixed action bar to the card and put its dialogs (paywall) under the tab bar */
 .card.screen { animation: none; }
 /* result screen: the tabs stay visible; the Save / PDF / New scan bar sits right above them */
-.card-open .content { padding-bottom: calc(var(--tabs-h) + 110px + env(safe-area-inset-bottom)); }
+/* room to scroll every part of the card (status pills, Remind me / Share) above the fixed Save bar + tab bar */
+.card-open .content { padding-bottom: calc(var(--tabs-h) + 150px + env(safe-area-inset-bottom)); }
+html:has(.card-open) { scroll-padding-bottom: calc(var(--tabs-h) + 150px + env(safe-area-inset-bottom)); }
+.v11-form { scroll-margin-bottom: calc(var(--tabs-h) + 24px); }
+.hard-to-read { display: flex; gap: 8px; align-items: flex-start; }
+.form-error { color: var(--danger); }
 .card-open .action-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tabs-h) + env(safe-area-inset-bottom)); margin: 0; border-radius: 22px 22px 0 0; padding: 10px max(14px, env(safe-area-inset-right)) 10px max(14px, env(safe-area-inset-left)); max-width: 600px; margin-inline: auto; }
 .card { gap: 12px; }
 .card-top { gap: 12px; }
@@ -457,7 +462,7 @@ code { font-family: var(--mono); font-size: 18px; letter-spacing: .01em; }
 .reply-goals { margin: 8px 0 10px; }
 .followup-box { margin-top: 10px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--line); }
 
-.v11-form { margin: 10px 0 14px; }
+.v11-form { margin: 10px 0 14px; padding-bottom: 12px; }
 .v11-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .v11-field { display: flex; flex-direction: column; gap: 4px; }
 .v11-field input, .v11-field select { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: max(16px, 1rem); }
@@ -472,3 +477,6 @@ code { font-family: var(--mono); font-size: 18px; letter-spacing: .01em; }
 .lock-card { margin-block: auto; width: 100%; max-width: 340px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px 20px; box-shadow: var(--shadow-lg); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
 .lock-ic { width: 52px; height: 52px; border-radius: 50%; background: var(--primary-soft); color: var(--primary); display: flex; align-items: center; justify-content: center; }
 .lock-input { width: 180px; text-align: center; letter-spacing: .35em; font-size: 1.5rem; font-weight: 700; padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2); color: var(--ink); }
+
+/* narrow phones: stack the manual-entry and renewal form fields so placeholders are not clipped */
+@media (max-width: 480px) { .v11-form-grid { grid-template-columns: 1fr; } }
