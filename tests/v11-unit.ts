@@ -13,6 +13,8 @@ import { allowedStages, validRenewal } from '../src/lib/renewals';
 import { cancelAllReminders, reconcileCardReminders, checkBiometricAvailable } from '../src/lib/native';
 import { retryDelay, hashPasscode } from '../src/lib/applock';
 import { parseManualAmount, canReadReply } from '../src/lib/saved';
+import { tv11 } from '../src/lib/v11-copy';
+import { makeT } from '../src/lib/i18n';
 // Unit tests for LetterScan v1.1 offline Pro features & the 3 Astra bug fixes.
 import {
   canAddRenewal,
@@ -479,6 +481,30 @@ async function main() {
     ok('Permission denied returns zero', !await scheduleFollowUpReminder('denied', '2030-01-01', '', '', now));
     setNotifDriverForTests(null);
     ok('Web returns zero', !await scheduleFollowUpReminder('web', '2030-01-01', '', '', now));
+  }
+
+  // ---- QA polish (Human Tester v1.1): manual card heading, hard-to-read banner, replied follow-up, copy ----
+  {
+    const view = (card: ActionCard, saved = true) => renderToStaticMarkup(createElement(CardView, {
+      current: { id: card.id, createdAt: card.createdAt, card, thumbnail: '', saved }, onSteps: async () => {}, onChange() {}, onSave: async () => {}, onNew() {},
+    }));
+    const manual = createManualSavedCard({ title: 'Electricity bill March', docType: 'utility_bill', userLanguage: 'en' });
+    const mh = view(manual.card);
+    ok('Manual card heading shows the user title', /data-testid="card-type">Electricity bill March</.test(mh));
+    ok('Manual card shows the document type as subtitle', mh.includes('card-manual-type'));
+    const replied = { ...manual.card, status: 'replied' as const, repliedAt: 5 };
+    ok('Replied card without follow-up keeps the 7/14-day choices', view(replied).includes('followup-box'));
+    ok('Replied card with follow-up hides the choices', !view({ ...replied, followUpIso: '2030-01-01' }).includes('followup-box'));
+    ok('Paid card does not show follow-up choices', !view({ ...replied, status: 'paid' as const }).includes('followup-box'));
+    const blank = makeCard('blank', null);
+    const blankCard: ActionCard = { ...blank.card, ocrText: '' };
+    delete (blankCard as { manual?: boolean }).manual;
+    ok('Blank scan shows hard-to-read banner near the top', view(blankCard, false).includes('hard-to-read'));
+    ok('Manual card never shows hard-to-read banner', !mh.includes('hard-to-read'));
+    const readable = extractRules('Sehr geehrte Damen und Herren, bitte zahlen Sie 87,45 EUR bis zum 25.12.2026.', { userLanguage: 'en' });
+    ok('Readable scan has no hard-to-read banner', shouldCountScan(readable.ocrText) && !view(readable, false).includes('hard-to-read'));
+    ok('New v1.1 copy in English', tv11('en', 'title_required') === 'Enter a title.' && tv11('en', 'lock_save_passcode') === 'Save passcode' && tv11('en', 'lock_wait', { n: 5 }) === 'Try again in 5s' && /4/.test(tv11('en', 'lock_setup_short', { n: 4 })));
+    ok('About shows LetterScan 1.1', makeT('en')('about_1_app').startsWith('LetterScan 1.1') && makeT('de')('about_1_app').startsWith('LetterScan 1.1'));
   }
 
   console.log(`v11-unit: ${pass} passed, ${fail} failed`);

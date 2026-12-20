@@ -59,7 +59,7 @@ const ro: Record<Key, string> = {
   ai_consent_title: "Trimiteți textul documentelor la xAI?",
   ai_consent_body: "Când modul AI este pornit, textul citit din fiecare document scanat (niciodată fotografia) este trimis de pe acest telefon la xAI (x.ai), cu propria dvs. cheie API, ca modelul Grok de la xAI să completeze fișa. Documentele pot conține date personale precum nume, adrese și numere de referință. Pentru acel text se aplică termenii și politica de confidențialitate xAI. Nu se trimite nimic până nu sunteți de acord și puteți opri oricând modul AI.",
   ai_consent_agree: "Sunt de acord și pornesc",
-  about_1_app: "LetterScan 1.0. Nu este un traducător și nici sfat juridic sau medical: poate greși, așa că verificați mereu documentul original.",
+  about_1_app: "LetterScan 1.1. Nu este un traducător și nici sfat juridic sau medical: poate greși, așa că verificați mereu documentul original.",
   privacy_2_app: "Recunoașterea textului rulează pe acest iPhone, deci aplicația funcționează offline.",
   privacy_3_app: "Fotografiile și fișele salvate rămân în stocarea proprie a aplicației pe acest iPhone.",
   ai_toggle: "Folosiți modul AI când sunteți online", ai_key: "Cheie API xAI", model: "Model", save_key: "Salvați cheia", remove_key: "Eliminați cheia", key_saved: "Salvat pe acest telefon.", key_removed: "Cheie eliminată.",

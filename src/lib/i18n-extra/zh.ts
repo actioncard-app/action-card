@@ -59,7 +59,7 @@ const zh: Record<Key, string> = {
   ai_consent_title: "将文件文字发送给 xAI？",
   ai_consent_body: "开启 AI 模式后，您扫描的每份文件中读取的文字（绝不是照片）会使用您自己的 API 密钥，从这部手机发送到 xAI（x.ai），由 xAI 的 Grok 模型填写卡片。文件可能包含姓名、地址和参考号等个人信息。该文字适用 xAI 的条款和隐私政策。在您同意之前不会发送任何内容，您也可以随时关闭 AI 模式。",
   ai_consent_agree: "同意并开启",
-  about_1_app: "LetterScan 1.0。不是翻译工具，也不是法律或医疗建议：它可能出错，请始终核对原始文件。",
+  about_1_app: "LetterScan 1.1。不是翻译工具，也不是法律或医疗建议：它可能出错，请始终核对原始文件。",
   privacy_2_app: "文字识别在这部 iPhone 上运行，因此应用可离线使用。",
   privacy_3_app: "照片和已保存的卡片保存在这部 iPhone 上应用自己的存储中。",
   ai_toggle: "在线时使用 AI 模式", ai_key: "xAI API 密钥", model: "模型", save_key: "保存密钥", remove_key: "删除密钥", key_saved: "已保存在这部手机上。", key_removed: "密钥已删除。",
