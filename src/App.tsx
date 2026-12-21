@@ -12,6 +12,7 @@ const loadOcr = () => import('./lib/ocr');
 import { extractRules } from './lib/extract';
 import { combinePages, combinedConfidence } from './lib/pages';
 import { cancelAllReminders, reconcileCardReminders, isNative } from './lib/native';
+import { stopSpeaking } from './lib/speech';
 import { loadBitmap, drawScaled, canvasToBlob, normalizeImage, ImageOpenError } from './lib/image';
 import { isCardDone } from './lib/saved';
 import { clearRenewals } from './lib/renewals';
@@ -347,7 +348,7 @@ export default function App() {
   const [cameFrom, setCameFrom] = useState<Tab>('scan');
   const openSaved = (s: SavedCard) => { setCurrent({ card: s.card, thumbnail: s.thumbnail, photo: s.photo, morePhotos: s.morePhotos, saved: true }); setCameFrom('history'); setTab('scan'); };
   const cardOpen = !locked && tab === 'scan' && !!current && !progress;
-  const closeCardNow = () => { setCurrent(null); setTab(cameFrom); setCameFrom('scan'); };
+  const closeCardNow = () => { stopSpeaking(); setCurrent(null); setTab(cameFrom); setCameFrom('scan'); };
   // browser/Android Back on an open card returns to Home (or Saved) instead of leaving the app
   const closeRef = useRef(closeCardNow); closeRef.current = closeCardNow;
   const openRef = useRef(cardOpen); openRef.current = cardOpen;
@@ -391,7 +392,7 @@ export default function App() {
               }
             }}
             onSave={() => save(current)}
-            onNew={() => { setCurrent(null); setCameFrom('scan'); setError(null); }}
+            onNew={() => { stopSpeaking(); setCurrent(null); setCameFrom('scan'); setError(null); }}
             onAddPage={handleAddPage}
             error={error}
           />
@@ -404,6 +405,7 @@ export default function App() {
       </main>
       <nav className="tabs" aria-label={t('nav_main')}>
         <button className={tab === 'scan' ? 'active' : ''} aria-current={tab === 'scan' ? 'page' : undefined} onClick={() => {
+          stopSpeaking();
           // a saved card opens inside the Scan tab, so tapping Scan must close it and show the scan home
           if (cardOpen && cameFrom === 'history') {
             setCurrent(null); setCameFrom('scan'); setError(null);
@@ -411,8 +413,8 @@ export default function App() {
           }
           setTab('scan');
         }} data-testid="tab-scan"><span className="tab-ic"><IconCamera /></span>{t('tab_scan')}</button>
-        <button className={tab === 'history' ? 'active' : ''} aria-current={tab === 'history' ? 'page' : undefined} onClick={() => setTab('history')} data-testid="tab-history"><span className="tab-ic"><IconStack /></span>{t('tab_saved')}</button>
-        <button className={tab === 'settings' ? 'active' : ''} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => setTab('settings')} data-testid="tab-settings"><span className="tab-ic"><IconGear /></span>{t('tab_settings')}</button>
+        <button className={tab === 'history' ? 'active' : ''} aria-current={tab === 'history' ? 'page' : undefined} onClick={() => { stopSpeaking(); setTab('history'); }} data-testid="tab-history"><span className="tab-ic"><IconStack /></span>{t('tab_saved')}</button>
+        <button className={tab === 'settings' ? 'active' : ''} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => { stopSpeaking(); setTab('settings'); }} data-testid="tab-settings"><span className="tab-ic"><IconGear /></span>{t('tab_settings')}</button>
       </nav>
       {ask?.kind === 'photo' && <PhotoWarning issues={ask.issues} onRetake={() => answer(false)} onUse={() => answer(true)} />}
       {limitWall && <Paywall notice="scans" onClose={() => setLimitWall(null)} />}

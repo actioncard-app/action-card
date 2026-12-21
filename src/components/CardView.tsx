@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
 import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
 import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
@@ -18,12 +18,13 @@ import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited, shouldCountScan } from '../lib/limits';
-import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminders, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
+import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminderResult, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
 import { canReadReply, cardStatus, isCardDone } from '../lib/saved';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
 import { statusLabel, tv11 } from '../lib/v11-copy';
 import { CheckBox, DirectionLine, DIR_KEY, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
 import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
+import { stopSpeaking } from '../lib/speech';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
 
 interface Props { current: Current; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
@@ -85,6 +86,8 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const nPages = pagesOf(card).length;
   const pg = (snippet: string | null | undefined) => pageOf(card, snippet);
   const type: DocType = card.docType.value ?? 'unknown';
+  // Leaving the card (tab switch, back, new scan) stops Read aloud right away.
+  useEffect(() => () => stopSpeaking(), []);
   // warm the PDF chunk so the tap on "PDF" can open the share sheet immediately (iOS needs the user gesture)
   useEffect(() => { loadPdf().catch(() => {}); }, []);
 
@@ -110,17 +113,34 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const markReplied = async () => {
     if (await workflow({ ...card, status: 'replied', repliedAt: Date.now() })) setAskFollowUp(true);
   };
+  const remindStatusRef = useRef<HTMLDivElement>(null);
+  // Always show the result right under the Remind me button, scrolled into view (never fail silently).
+  const showRemind = (msg: string) => {
+    setRemind(msg);
+    setTimeout(() => remindStatusRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }), 50);
+  };
   const remindDeadline = async () => {
     const iso = card.deadline.value;
     if (!iso || done) return;
     if (!isNative()) return downloadIcs(card, DOC_TYPE_LABEL[type][L], t);
-    // Save a changed deadline before replacing any existing notification.
-    if (current.existing && !saved && !await workflow(card)) return;
-    const days = [...pro.reminderDays];
-    const n = await scheduleDeadlineReminders(card, DOC_TYPE_LABEL[type][L],
-      t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days).catch(() => 0);
-    if (n) await workflow({ ...card, deadlineReminder: { iso, days } });
-    setRemind(n ? t('rem_set_custom', { n }) : t('rem_none'));
+    try {
+      // Save a changed deadline before replacing any existing notification.
+      if (current.existing && !saved && !await workflow(card)) { showRemind(tv11(ul, 'rem_failed')); return; }
+      const days = [...pro.reminderDays];
+      // Safety net: never leave the tap without an answer, even if a native call stalls.
+      const timeout = new Promise<null>((ok) => setTimeout(() => ok(null), 20000));
+      const res = await Promise.race([scheduleDeadlineReminderResult(card, DOC_TYPE_LABEL[type][L],
+        t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days), timeout]);
+      if (!res || res.status === 'failed') return showRemind(tv11(ul, 'rem_failed'));
+      if (res.status === 'set') {
+        await workflow({ ...card, deadlineReminder: { iso, days } });
+        const when = new Date(res.at[0]).toLocaleString(ul, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        return showRemind(tv11(ul, 'rem_set_for', { n: res.count, when }));
+      }
+      showRemind(tv11(ul, res.status === 'denied' ? 'rem_denied' : res.status === 'past' ? 'rem_past' : 'rem_failed'));
+    } catch {
+      showRemind(tv11(ul, 'rem_failed'));
+    }
   };
   const setFollowUp = async (days: number | null) => {
     const iso = days ? followUpDateIso(days) : null;
@@ -202,7 +222,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           <button className="btn small ghost" onClick={proOnly(async () => { const share = isNative() ? nativeShareText : shareText; const r = await share(DOC_TYPE_LABEL[type][L], summaryText(card, DOC_TYPE_LABEL[type][L], (i) => formatDate(i, L), (a, c) => formatMoney(a, c, L), t)); if (r === 'copied') { setCopied('share'); setTimeout(() => setCopied(null), 1500); } })} data-testid="share-btn"><IconShare size={18} /> {copied === 'share' ? t('copied') : t('share')}{proPill}</button>
         </div>
       </section>
-      {remind && <div className="alert info" role="status" data-testid="remind-status">{remind}</div>}
+      {remind && <div ref={remindStatusRef} className="alert info" role="status" data-testid="remind-status">{remind}</div>}
       <ListenBox card={card} />
       <ReadLanguageNote card={card} />
       {limited ? <ProTeaser text={t('core_steps_teaser')} testid="steps-teaser" /> : <StepsBox card={card} onToggle={(i) => workflow(toggleStep(card, i))} />}

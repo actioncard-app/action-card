@@ -82,29 +82,39 @@ export function voiceFor(lang: string, voices: SpeechSynthesisVoice[] = webSpeec
 export type SpeakResult = 'started' | 'no-voice' | 'unavailable';
 export interface SpeakOutcome { result: SpeakResult; voice?: VoiceInfo; genderMatched?: boolean; natural?: boolean }
 let endSub: { remove: () => Promise<void> } | null = null;
+// Bumped by stopSpeaking(): a speak() that is still loading voices/model must not start talking after a stop.
+let speakGen = 0;
 /** Speak text in lang with the best voice (and the chosen gender if one exists). onEnd runs once speaking stops. */
 export async function speak(text: string, lang: string, onEnd?: () => void, gender: VoiceGender = 'auto'): Promise<SpeakOutcome> {
   if (!speechAvailable()) return { result: 'unavailable' };
+  const gen = speakGen;
+  const stopped = (): SpeakOutcome => ({ result: 'started' });
   // iPhone app: natural offline voice first (if installed for this language), the iPhone's voices otherwise
   // natural voices are LetterScan Pro (free Core reads with the iPhone's built-in voice)
   if (isNative() && !coreLimited(proOwnedCached()) && (loadSettings().voiceKind ?? 'natural') === 'natural' && hasNeuralFor(lang)) {
     neuralStop();
-    if (await neuralSpeak(text, lang, gender, onEnd)) {
+    const neuralStarted = await neuralSpeak(text, lang, gender, onEnd);
+    if (gen !== speakGen) { neuralStop(); return stopped(); }
+    if (neuralStarted) {
       const nv = neuralVoiceFor(lang, gender);
       return { result: 'started', voice: { id: 'neural-' + baseLang(lang), name: nv.name, lang, quality: 4, gender: nv.gender === 'male' ? 1 : nv.gender === 'female' ? 2 : 0 }, genderMatched: nv.matched, natural: true };
     }
   }
   const voices = await listVoices();
+  if (gen !== speakGen) return stopped();
   const { voice, genderMatched } = pickVoice(voices, lang, gender);
   if (voices.length && !voice) return { result: 'no-voice' };
   if (isNative()) {
     try {
       await endSub?.remove(); endSub = null;
       endSub = await NativeSpeech.addListener('speechEnd', () => { endSub?.remove(); endSub = null; onEnd?.(); });
+      if (gen !== speakGen) return stopped();
       await NativeSpeech.speak({ text, voiceId: voice?.id, lang: voice?.lang ?? lang });
+      if (gen !== speakGen) { NativeSpeech.stop().catch(() => {}); return stopped(); }
       return { result: 'started', voice: voice ?? undefined, genderMatched };
     } catch { if (!webSpeech()) return { result: 'unavailable' }; }
   }
+  if (gen !== speakGen) return stopped();
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   const wv = voice ? speechSynthesis.getVoices().find((v) => (v.voiceURI || v.name) === voice.id) : undefined;
@@ -117,6 +127,7 @@ export async function speak(text: string, lang: string, onEnd?: () => void, gend
   return { result: 'started', voice: voice ?? undefined, genderMatched };
 }
 export const stopSpeaking = () => {
+  speakGen++;
   if (isNative()) { NativeSpeech.stop().catch(() => {}); neuralStop(); }
   if (webSpeech()) speechSynthesis.cancel();
 };
