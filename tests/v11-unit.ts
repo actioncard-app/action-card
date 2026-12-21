@@ -43,7 +43,10 @@ import {
   scheduleRenewalReminders,
   setNotifDriverForTests,
   type NotifDriver,
+  scheduleDeadlineReminderResult,
 } from '../src/lib/native';
+import { readFileSync } from 'node:fs';
+import { stopSpeaking } from '../src/lib/speech';
 import {
   buildRenewalIcs,
   defaultActByDate,
@@ -505,6 +508,69 @@ async function main() {
     ok('Readable scan has no hard-to-read banner', shouldCountScan(readable.ocrText) && !view(readable, false).includes('hard-to-read'));
     ok('New v1.1 copy in English', tv11('en', 'title_required') === 'Enter a title.' && tv11('en', 'lock_save_passcode') === 'Save passcode' && tv11('en', 'lock_wait', { n: 5 }) === 'Try again in 5s' && /4/.test(tv11('en', 'lock_setup_short', { n: 4 })));
     ok('About shows LetterScan 1.1', makeT('en')('about_1_app').startsWith('LetterScan 1.1') && makeT('de')('about_1_app').startsWith('LetterScan 1.1'));
+  }
+
+
+  // ---- Build 168: iOS "Remind me" did nothing (Capacitor plugin proxy returned from async function), feedback, TTS stop ----
+  {
+    type N = { id: number; schedule: { at: Date }; extra?: { owner: string } };
+    const pending = new Map<number, N>();
+    const calls: string[] = [];
+    let perm = 'prompt';
+    let answer = 'granted';
+    const driver: NotifDriver = {
+      checkPermissions: async () => { calls.push('check'); return { display: perm }; },
+      requestPermissions: async () => { calls.push('request'); perm = answer; return { display: perm }; },
+      getPending: async () => ({ notifications: [...pending.values()] }),
+      schedule: async ({ notifications }) => { for (const n of notifications) pending.set(n.id, n as N); },
+      cancel: async ({ notifications }) => { for (const { id } of notifications) pending.delete(id); },
+    };
+    setNotifDriverForTests(driver);
+    // Hotel cancellation letter: scanned Mon 21 Dec 2026 13:45, deadline Thu 24 Dec 2026 (3 days away)
+    const now = new Date(2026, 11, 21, 13, 45).getTime();
+    const hotel = makeCard('hotel-cancel-fr', '2026-12-24').card;
+    const r1 = await scheduleDeadlineReminderResult(hotel, 'Hotel', 'soon', 'today', [3, 0], now);
+    ok('Remind me, deadline 3 days away: schedules at least 1 reminder', r1.status === 'set' && r1.count >= 1 && pending.size >= 1);
+    ok('Remind me asks for notification permission when status is prompt', calls.includes('request'));
+    ok('Remind me reports the next reminder time (24 Dec 09:00)', r1.at[0] === new Date(2026, 11, 24, 9).getTime());
+    // Same letter later on the deadline day (after 9:00): still one reminder a couple of hours ahead
+    pending.clear();
+    const late = new Date(2026, 11, 24, 14, 0).getTime();
+    const r2 = await scheduleDeadlineReminderResult(hotel, 'Hotel', 'soon', 'today', [3, 0], late);
+    ok('Remind me on the deadline day after 9:00 still schedules a reminder later that day', r2.status === 'set' && r2.at[0] > late && r2.at[0] < new Date(2026, 11, 24, 23, 59).getTime());
+    // Deadline tomorrow, preset only [3]: falls back to the morning of the deadline
+    pending.clear();
+    const r3 = await scheduleDeadlineReminderResult(makeCard('tomorrow', '2026-12-22').card, 'X', 'soon', 'today', [3], now);
+    ok('Remind me, deadline tomorrow: falls back to 9:00 on the deadline day', r3.status === 'set' && r3.at[0] === new Date(2026, 11, 22, 9).getTime());
+    // Permission denied -> clear reason
+    pending.clear(); perm = 'denied'; answer = 'denied';
+    const r4 = await scheduleDeadlineReminderResult(hotel, 'Hotel', 'soon', 'today', [3, 0], now);
+    ok('Remind me with notifications denied reports "denied" and schedules nothing', r4.status === 'denied' && r4.count === 0 && pending.size === 0);
+    // Past deadline -> clear reason
+    perm = 'granted';
+    const r5 = await scheduleDeadlineReminderResult(makeCard('past', '2026-12-10').card, 'X', 'soon', 'today', [3, 0], now);
+    ok('Remind me with a past deadline reports "past"', r5.status === 'past' && r5.count === 0);
+    // Driver throws -> failed, not a silent hang
+    setNotifDriverForTests({ ...driver, getPending: async () => { throw new Error('boom'); } });
+    const r6 = await scheduleDeadlineReminderResult(hotel, 'Hotel', 'soon', 'today', [3, 0], now);
+    ok('Remind me reports "failed" when the native call errors', r6.status === 'failed');
+    setNotifDriverForTests(null);
+    ok('Reminder feedback copy: denied / past / failed / set', tv11('en', 'rem_denied') === 'Notifications are off for LetterScan — turn them on in iPhone Settings.' && /passed/.test(tv11('en', 'rem_past')) && /try again/i.test(tv11('en', 'rem_failed')) && tv11('en', 'rem_set_for', { n: 1, when: 'X' }) === '1 reminder(s) set. Next reminder: X.');
+    const native = readFileSync(new URL('../src/lib/native.ts', import.meta.url), 'utf8');
+    ok('getNotifDriver never returns the Capacitor plugin proxy itself (would hang on .then)', !/return LocalNotifications as unknown as NotifDriver;/.test(native) && /checkPermissions: \(\) => plugin\.checkPermissions\(\)/.test(native));
+    const card = readFileSync(new URL('../src/components/CardView.tsx', import.meta.url), 'utf8');
+    ok('CardView shows reminder result next to Remind me and scrolls it into view', /showRemind\(/.test(card) && /scrollIntoView/.test(card) && /ref=\{remindStatusRef\}/.test(card));
+    ok('CardView stops Read aloud when it unmounts', /useEffect\(\(\) => \(\) => stopSpeaking\(\), \[\]\)/.test(card));
+    const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+    ok('Tab switches (Scan/Saved/Settings) and card close stop Read aloud', (app.match(/stopSpeaking\(\)/g) ?? []).length >= 5);
+    // stopSpeaking cancels web speech synthesis
+    let cancels = 0;
+    const g = globalThis as unknown as { window?: unknown; speechSynthesis?: unknown; SpeechSynthesisUtterance?: unknown };
+    const hadWindow = 'window' in g;
+    g.window = g; g.speechSynthesis = { cancel: () => { cancels++; } }; g.SpeechSynthesisUtterance = function () {};
+    stopSpeaking();
+    ok('stopSpeaking() cancels speech synthesis', cancels === 1);
+    if (!hadWindow) delete g.window;
   }
 
   console.log(`v11-unit: ${pass} passed, ${fail} failed`);

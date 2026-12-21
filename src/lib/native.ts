@@ -22,7 +22,18 @@ async function getNotifDriver(): Promise<NotifDriver | null> {
   if (customNotifDriver) return customNotifDriver;
   if (!isNative()) return null;
   const { LocalNotifications } = await import('@capacitor/local-notifications');
-  return LocalNotifications as unknown as NotifDriver;
+  // IMPORTANT: never return the Capacitor plugin proxy itself from an async function. The proxy turns every property
+  // access (including `then`) into a native call, so the promise resolution would call LocalNotifications.then(),
+  // which iOS rejects as unimplemented and which never settles the caller: "Remind me" then did nothing at all.
+  // Copy the methods onto a plain object instead.
+  const plugin = LocalNotifications as unknown as NotifDriver;
+  return {
+    getPending: () => plugin.getPending!(),
+    checkPermissions: () => plugin.checkPermissions(),
+    requestPermissions: () => plugin.requestPermissions(),
+    cancel: (opts) => plugin.cancel(opts),
+    schedule: (opts) => plugin.schedule(opts),
+  };
 }
 
 /** Deterministic positive 32-bit notification IDs for any key (card id, followup:<id>, renewal:<id>). */
@@ -59,10 +70,12 @@ function serialized<T>(work: () => Promise<T>) {
 }
 
 type Request = Parameters<NotifDriver['schedule']>[0]['notifications'][number];
-function reconcile(owner: string, ids: number[], requests: Request[] = []) {
+interface ReconcileResult { count: number; denied: boolean; at: number[] }
+function reconcile(owner: string, ids: number[], requests: Request[] = []): Promise<ReconcileResult> {
   return serialized(async () => {
+    const none = (denied = false): ReconcileResult => ({ count: 0, denied, at: [] });
     const driver = await getNotifDriver();
-    if (!driver) return 0;
+    if (!driver) return none();
     const pending = (await driver.getPending?.())?.notifications ?? [];
     const other = pending.filter(p => p.extra?.owner ? p.extra.owner !== owner : !ids.includes(p.id));
     const remove = new Set(ids.filter(id => !other.some(p => p.id === id)));
@@ -73,8 +86,9 @@ function reconcile(owner: string, ids: number[], requests: Request[] = []) {
       used.add(req.id);
       req.extra = { owner };
     }
+    let denied = false;
     if (requests.length && (await driver.checkPermissions()).display !== 'granted'
-      && (await driver.requestPermissions()).display !== 'granted') requests = [];
+      && (await driver.requestPermissions()).display !== 'granted') { requests = []; denied = true; }
 
     // Preserve requests without a readable trigger. Rank all other app alerts by local fire time.
     const ranked = [...other, ...requests].sort((a, b) =>
@@ -83,11 +97,14 @@ function reconcile(owner: string, ids: number[], requests: Request[] = []) {
     if (remove.size) await driver.cancel({ notifications: [...remove].map(id => ({ id })) });
     const keep = new Set(ranked.slice(0, 64));
     const notifications = requests.filter(r => keep.has(r));
-    if (!notifications.length) return 0;
+    if (!notifications.length) return none(denied);
     await driver.schedule({ notifications });
-    if (!driver.getPending) return notifications.length;
-    const after = await driver.getPending();
-    return notifications.filter(n => after.notifications.some(p => p.id === n.id)).length;
+    let ok = notifications;
+    if (driver.getPending) {
+      const after = await driver.getPending();
+      ok = notifications.filter(n => after.notifications.some(p => p.id === n.id));
+    }
+    return { count: ok.length, denied: false, at: ok.map(n => +new Date(n.schedule.at)).sort((a, b) => a - b) };
   });
 }
 
@@ -101,9 +118,9 @@ export function cancelAllReminders() {
   });
 }
 
-export const cancelDeadlineReminders = (id: string) => reconcile('deadline:' + id, deadlineIds(id));
-export const cancelFollowUpReminder = (id: string) => reconcile('followup:' + id, notifIdsForKey('followup:' + id, 2));
-export const cancelRenewalReminders = (id: string) => reconcile('renewal:' + id, notifIdsForKey('renewal:' + id, 8));
+export const cancelDeadlineReminders = (id: string) => reconcile('deadline:' + id, deadlineIds(id)).then(r => r.count);
+export const cancelFollowUpReminder = (id: string) => reconcile('followup:' + id, notifIdsForKey('followup:' + id, 2)).then(r => r.count);
+export const cancelRenewalReminders = (id: string) => reconcile('renewal:' + id, notifIdsForKey('renewal:' + id, 8)).then(r => r.count);
 export async function cancelCardReminders(id: string) {
   await Promise.all([cancelDeadlineReminders(id), cancelFollowUpReminder(id)]);
 }
@@ -129,13 +146,53 @@ export async function reconcileCardReminders(before: ActionCard | undefined, car
 
 export async function scheduleDeadlineReminders(card: ActionCard, title: string, body: string, bodyToday: string, daysBefore: readonly number[] = [3, 0], now = Date.now()) {
   if (!card.deadline.value || card.status === 'paid' || card.status === 'resolved') return 0;
-  return reconcile('deadline:' + card.id, deadlineIds(card.id),
-    stages(card.deadline.value, daysBefore, notifIdsForKey(card.id), title, n => n ? body : bodyToday, now));
+  return (await scheduleDeadlineReminderResult(card, title, body, bodyToday, daysBefore, now)).count;
+}
+
+export type DeadlineReminderStatus = 'set' | 'denied' | 'past' | 'unavailable' | 'failed';
+export interface DeadlineReminderResult { status: DeadlineReminderStatus; count: number; at: number[] }
+
+/** When every chosen "days before" slot (and 9:00 on the deadline day) has already passed but the deadline day is
+ *  today or later, still set one sensible reminder: 9:00 on the day before, 9:00 on the deadline day, or, on the
+ *  deadline day itself, about 2 hours from now (15 minutes from now if the day is nearly over). */
+function fallbackDeadlineStage(iso: string, id: number, title: string, body: string, bodyToday: string, now: number): Request[] {
+  const [y, m, d] = iso.split('-').map(Number);
+  const endOfDay = new Date(y, m - 1, d, 23, 59, 59).getTime();
+  if (endOfDay <= now) return [];
+  const mk = (at: number, today: boolean): Request[] => [{ id, title, body: today ? bodyToday : body, schedule: { at: new Date(at), allowWhileIdle: true } }];
+  const dayBefore = new Date(y, m - 1, d - 1, 9).getTime();
+  if (dayBefore > now) return mk(dayBefore, false);
+  const morning = new Date(y, m - 1, d, 9).getTime();
+  if (morning > now) return mk(morning, true);
+  const twoHours = now + 2 * 3600_000;
+  const at = twoHours < endOfDay - 60_000 ? twoHours : Math.min(now + 15 * 60_000, endOfDay - 30_000);
+  return at > now ? mk(at, true) : [];
+}
+
+/** Same as scheduleDeadlineReminders, but says why nothing was set (denied / past / unavailable / failed). */
+export async function scheduleDeadlineReminderResult(card: ActionCard, title: string, body: string, bodyToday: string, daysBefore: readonly number[] = [3, 0], now = Date.now()): Promise<DeadlineReminderResult> {
+  const iso = card.deadline.value;
+  if (!iso || card.status === 'paid' || card.status === 'resolved') return { status: 'unavailable', count: 0, at: [] };
+  const ids = notifIdsForKey(card.id);
+  let list: Request[] = stages(iso, daysBefore.length ? daysBefore : [3, 0], ids, title, n => n ? body : bodyToday, now);
+  if (!list.length) list = fallbackDeadlineStage(iso, ids[0], title, body, bodyToday, now);
+  const [y, m, d] = iso.split('-').map(Number);
+  const past = !list.length && new Date(y, m - 1, d, 23, 59, 59).getTime() <= now;
+  try {
+    const r = await reconcile('deadline:' + card.id, deadlineIds(card.id), list);
+    if (r.count) return { status: 'set', count: r.count, at: r.at };
+    if (r.denied) return { status: 'denied', count: 0, at: [] };
+    if (past) return { status: 'past', count: 0, at: [] };
+    // Nothing scheduled: on the web there is no notification driver at all.
+    return { status: (await getNotifDriver()) ? 'failed' : 'unavailable', count: 0, at: [] };
+  } catch {
+    return { status: 'failed', count: 0, at: [] };
+  }
 }
 
 export function scheduleFollowUpReminder(id: string, iso: string, title: string, body: string, now = Date.now()) {
   const key = 'followup:' + id, ids = notifIdsForKey(key, 2);
-  return reconcile(key, ids, stages(iso, [0], ids, title, () => body, now));
+  return reconcile(key, ids, stages(iso, [0], ids, title, () => body, now)).then(r => r.count);
 }
 
 export function scheduleRenewalReminders(id: string, iso: string, days: readonly number[], title: string, body: (n: number) => string, now = Date.now()) {
@@ -145,7 +202,7 @@ export function scheduleRenewalReminders(id: string, iso: string, days: readonly
     list = stages(iso, [1], ids, title, body, now);
     if (!list.length) list = stages(iso, [0], ids, title, body, now);
   }
-  return reconcile(key, ids, list);
+  return reconcile(key, ids, list).then(r => r.count);
 }
 
 // ---- Optional native Face ID / Touch ID bridge hook (iOS LocalAuthentication plugin) ----
