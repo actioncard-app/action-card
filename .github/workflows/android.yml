@@ -30,7 +30,16 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
+      # GitHub's ubuntu-latest runner already ships the Android SDK (ANDROID_HOME). android-actions/setup-android@v3
+      # failed here because it asks sdkmanager for the removed "tools" package, so use the preinstalled SDK and make
+      # sure platform 36 + build-tools are present (Gradle also installs missing SDK packages itself).
+      - name: Check Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null || true
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
