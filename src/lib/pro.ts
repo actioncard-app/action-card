@@ -6,6 +6,7 @@
 // Product: the real auto-renewable subscription com.benjiferguson.letterscan.pro.monthly (App Store Connect subscription
 // 6829004577, group 'LetterScan Pro'). The price comes from StoreKit at run time, so a price change in App Store Connect
 // needs no new build. The purchase itself is tested only in TestFlight/sandbox on a real iPhone.
+import { Capacitor } from '@capacitor/core';
 import { isNative } from './native';
 
 /**
@@ -25,7 +26,10 @@ export const PLAN_PRODUCT: Record<Plan, string> = { year: PRO_YEARLY_ID, month: 
 const PRO_IDS: readonly string[] = [PRO_PRODUCT_ID, PRO_YEARLY_ID];
 /** Apple's standard Terms of Use (EULA), linked from the paywall and Settings (guideline 3.1.2). */
 export const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
-export const MANAGE_SUBS_URL = 'https://apps.apple.com/account/subscriptions';
+/** Apple subscriptions page on iOS/web; Google Play subscriptions page on Android. */
+export const MANAGE_SUBS_URL = Capacitor.getPlatform() === 'android'
+  ? 'https://play.google.com/store/account/subscriptions?package=com.benjiferguson.letterscan'
+  : 'https://apps.apple.com/account/subscriptions';
 const CACHE = 'actioncard.pro.v1';
 const MOCK = 'actioncard.pro.mock'; // test hook, honoured on the web build only (never in the iOS app)
 
@@ -56,12 +60,33 @@ async function plugin() {
   return { NP: m.NativePurchases, SUBS: m.PURCHASE_TYPE.SUBS };
 }
 
-export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string }
-/** Pro is on only for a current, non-expired, non-revoked LetterScan Pro subscription. */
+export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string; purchaseState?: string }
+/**
+ * Pro is on only for a current, non-expired, non-revoked LetterScan Pro subscription.
+ * Android (Google Play Billing via @capgo/native-purchases): transactions carry no expirationDate / isActive; the plugin
+ * reports purchaseState ("1" = purchased, "2" = pending). Google Play's purchase query only returns subscriptions the
+ * user currently owns, so a LetterScan Pro purchase with purchaseState "1" counts as active. iOS transactions always carry
+ * an expirationDate, so the iOS rule below is unchanged.
+ */
 export function isProEntitled(purchases: readonly EntitlementLike[], now = Date.now()): boolean {
-  return purchases.some((p) => PRO_IDS.includes(p.productIdentifier ?? '') && !p.revocationDate
-    && p.isActive !== false && p.subscriptionState !== 'expired' && p.subscriptionState !== 'revoked'
-    && !!p.expirationDate && Date.parse(p.expirationDate) > now);
+  return purchases.some((p) => {
+    if (!PRO_IDS.includes(p.productIdentifier ?? '') || p.revocationDate) return false;
+    if (p.isActive === false || p.subscriptionState === 'expired' || p.subscriptionState === 'revoked') return false;
+    if (p.expirationDate) return Date.parse(p.expirationDate) > now;
+    return p.purchaseState === '1';
+  });
+}
+
+const isAndroid = () => Capacitor.getPlatform() === 'android';
+/**
+ * Google Play Billing subscriptions need the base plan id (planIdentifier) as well as the subscription product id.
+ * Setup expected in Play Console (not created yet): two subscriptions with the same ids as iOS
+ * (com.benjiferguson.letterscan.pro.monthly / .yearly), each with one base plan. getProduct() on Android returns the
+ * base plan id as "identifier", so the base plan id does not need to be hard-coded. Returns null if unavailable.
+ */
+async function androidPlan(NP: { getProduct(o: { productIdentifier: string; productType: unknown }): Promise<{ product?: { identifier?: string; offerToken?: string } }> }, SUBS: unknown, plan: Plan) {
+  const { product } = await NP.getProduct({ productIdentifier: PLAN_PRODUCT[plan], productType: SUBS });
+  return product?.identifier ? { planIdentifier: product.identifier, offerToken: product.offerToken } : null;
 }
 
 /** Ask StoreKit for current entitlements (verified transactions, on-device). Falls back to the cache when offline. */
@@ -105,7 +130,15 @@ export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
     const { NP, SUBS } = await plugin();
     const { isBillingSupported } = await NP.isBillingSupported();
     if (!isBillingSupported) return 'unavailable';
-    const tx = await NP.purchaseProduct({ productIdentifier: PLAN_PRODUCT[plan], productType: SUBS, quantity: 1 });
+    let android: { planIdentifier: string; offerToken?: string } | null = null;
+    if (isAndroid()) {
+      android = await androidPlan(NP as never, SUBS, plan);
+      if (!android) return 'unavailable';
+    }
+    const tx = await NP.purchaseProduct({
+      productIdentifier: PLAN_PRODUCT[plan], productType: SUBS, quantity: 1,
+      ...(android ? { planIdentifier: android.planIdentifier, ...(android.offerToken ? { offerToken: android.offerToken } : {}) } : {}),
+    });
     if (tx?.transactionId) {
       // the new transaction itself, or StoreKit's refreshed entitlements, must show an active subscription
       const ok = isProEntitled([tx]) || (await refreshPro());

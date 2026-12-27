@@ -11,6 +11,7 @@ import { detectLanguage, knownWordCount } from './extract/language';
 import { detectExtraLanguage, detectExtraStrong } from './extract/script';
 import { cleanOcr } from './extract/normalize';
 import { loadBitmap, preprocessForOcr, drawScaled, turnCanvas } from './image';
+import { Capacitor } from '@capacitor/core';
 import { isNative } from './native';
 import { recoverDecimal, suspectAmountWord, type Box } from './decimaldot';
 
@@ -108,7 +109,9 @@ export async function runOcr(file: Blob, docLanguage: ReadLang | 'auto', onProgr
     let pre = preprocessForOcr(bmp, 2000);
     if ('close' in bmp) bmp.close();
     // iOS app: Apple Vision first (faster, better on photos); Tesseract below stays the fallback and the web engine
-    if (isNative()) {
+    // Android has no VisionOCR plugin (it falls straight through to offline Tesseract); skip it so Android never
+    // shows the "Reading (Apple Vision)" stage.
+    if (isNative() && Capacitor.getPlatform() === 'ios') {
       try {
         onProgress({ stage: 'Reading (Apple Vision)', progress: 0.3 });
         const { visionOcr } = await import('./vision');

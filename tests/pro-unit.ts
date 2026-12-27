@@ -31,5 +31,12 @@ for (const k of ['pro_price_year', 'pro_trial_line_year', 'pro_trial_terms_year'
 ok('yearly price strings carry {price}', ['pro_price_year', 'pro_trial_line_year', 'pro_trial_terms_year'].every((k) => Y[k].every((s) => s.includes('{price}'))));
 ok('English yearly disclosure: renews every year, 24 hours', /renews automatically every year/.test(Y.pro_renew_terms_year[0]) && /24 hours/.test(Y.pro_renew_terms_year[0]) && /every year/.test(Y.pro_trial_terms_year[0]));
 ok('yearly renewal text names 24 hours in every language', Y.pro_renew_terms_year.every((s) => /24|۲۴/.test(s)));
+// Android (Google Play Billing): no expirationDate; purchaseState "1" = purchased, "2" = pending.
+ok('Android: purchased LetterScan Pro (purchaseState 1, no expiry) -> Pro', isProEntitled([{ productIdentifier: PRO_PRODUCT_ID, purchaseState: '1' }], now));
+ok('Android: purchased yearly (purchaseState 1) -> Pro', isProEntitled([{ productIdentifier: PRO_YEARLY_ID, purchaseState: '1' }], now));
+ok('Android: pending purchase (purchaseState 2) -> no Pro', !isProEntitled([{ productIdentifier: PRO_PRODUCT_ID, purchaseState: '2' }], now));
+ok('Android: other product purchased -> no Pro', !isProEntitled([{ productIdentifier: 'com.example.other', purchaseState: '1' }], now));
+ok('iOS: expired subscription stays no Pro even if purchaseState 1', !isProEntitled([{ productIdentifier: PRO_PRODUCT_ID, expirationDate: earlier, purchaseState: '1' }], now));
+
 console.log(`${n - fail} pro checks passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
