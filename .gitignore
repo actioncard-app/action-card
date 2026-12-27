@@ -45,3 +45,8 @@ test-docs/multipage/*.jpg
 ios/App/SherpaKit/Frameworks/
 ios/App/App/Voices/
 test-docs/amounts/*.png
+
+# Android upload signing key and its passwords: never commit
+*.jks
+*.keystore
+keystore-passwords.txt

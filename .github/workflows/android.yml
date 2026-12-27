@@ -2,7 +2,8 @@
 # project, and produces a debug .apk (for sideload testing) and a release .aab (the format Google Play accepts).
 # Release signing is optional: if the repository secret ANDROID_KEYSTORE_BASE64 is set (plus
 # ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD), the release .aab is signed with that upload key.
-# Without those secrets the release .aab is unsigned. This workflow never uploads anything to Google Play.
+# Without those secrets the release .aab is unsigned. When signing is configured, the 'Check outputs' step fails
+# the run unless the release .aab is really signed, and prints the signer certificate fingerprints. This workflow never uploads anything to Google Play.
 name: Android
 
 on:
@@ -74,13 +75,24 @@ jobs:
         run: chmod +x gradlew && ./gradlew --no-daemon assembleDebug bundleRelease
 
       - name: Check outputs
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           ls -la android/app/build/outputs/apk/debug/ android/app/build/outputs/bundle/release/
           test -f android/app/build/outputs/apk/debug/app-debug.apk
           AAB=$(ls android/app/build/outputs/bundle/release/*.aab | head -1)
           echo "AAB: $AAB"
           if [ -n "$ANDROID_KEYSTORE_PATH" ]; then
-            jarsigner -verify "$AAB" && echo "release AAB signature verified"
+            # jarsigner exits 0 even for an unsigned file, so check its message and the signature files inside the bundle.
+            OUT=$(jarsigner -verify "$AAB" 2>&1 || true)
+            echo "$OUT"
+            echo "$OUT" | grep -q "jar verified" || { echo "::error::release AAB is not signed"; exit 1; }
+            unzip -l "$AAB" | grep -E "META-INF/.*[.](RSA|DSA|EC)$" || { echo "::error::release AAB has no signature block"; exit 1; }
+            echo "Signer certificate of the release AAB:"
+            keytool -printcert -jarfile "$AAB" | grep -E "Owner|SHA1:|SHA256:"
+            echo "release AAB signature verified"
+          elif [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::keystore secret is set but was not decoded"; exit 1
           else
             echo "release AAB is unsigned (no keystore secret)"
           fi

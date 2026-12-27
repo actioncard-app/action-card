@@ -17,6 +17,7 @@ import tlS from './i18n-extra/tl';
 import hiS from './i18n-extra/hi';
 import urS from './i18n-extra/ur';
 import { S2, v2, type Key2 } from './i18n-v2';
+import { platformCopy } from './android-copy';
 
 type Six = readonly [string, string, string, string, string, string];
 const S = {
@@ -420,6 +421,7 @@ export function tr(lang: UiLangCode, key: Key, vars?: Record<string, string | nu
     const extra = (EXTRA as Record<string, Partial<Record<Key1, string>>>)[lang];
     s = (extra ? extra[k] : S[k][IDX[lang as Lang] ?? 0]) || S[k][0];
   }
+  s = platformCopy(key, s, lang); // Android: Google Play / phone wording instead of Apple / iPhone (unchanged elsewhere)
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.split(`{${k}}`).join(String(v));
   return s;
 }

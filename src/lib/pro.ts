@@ -24,8 +24,11 @@ export type Plan = 'year' | 'month';
 export const PLANS: readonly Plan[] = ['year', 'month'];
 export const PLAN_PRODUCT: Record<Plan, string> = { year: PRO_YEARLY_ID, month: PRO_PRODUCT_ID };
 const PRO_IDS: readonly string[] = [PRO_PRODUCT_ID, PRO_YEARLY_ID];
-/** Apple's standard Terms of Use (EULA), linked from the paywall and Settings (guideline 3.1.2). */
-export const TERMS_URL = 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
+/** Apple's standard Terms of Use (EULA), linked from the paywall and Settings (guideline 3.1.2).
+ *  Android: Google Play Terms of Service instead of Apple's EULA. */
+export const TERMS_URL = Capacitor.getPlatform() === 'android'
+  ? 'https://play.google.com/about/play-terms.html'
+  : 'https://www.apple.com/legal/internet-services/itunes/dev/stdeula/';
 /** Apple subscriptions page on iOS/web; Google Play subscriptions page on Android. */
 export const MANAGE_SUBS_URL = Capacitor.getPlatform() === 'android'
   ? 'https://play.google.com/store/account/subscriptions?package=com.benjiferguson.letterscan'
