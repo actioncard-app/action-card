@@ -5,6 +5,7 @@ import { IconCamera, IconImage, IconShield, IconDoc, IconSpark, IconCheck } from
 import { introSeen, makeSampleFile, setIntroSeen } from '../lib/sample';
 import { useT, useLang } from '../lib/i18n';
 import { isNative, nativePhoto } from '../lib/native';
+import { cameraErrorText } from '../lib/scan-errors';
 import { coreLimited, FREE_SCANS, resetDate, scansLeft } from '../lib/limits';
 import { usePro } from './ProPanel';
 
@@ -45,7 +46,7 @@ export default function CaptureScreen({ settings, onSettings, onFile, error, onL
     if (blocked(e)) return;
     if (!isNative()) return;
     e.preventDefault();
-    nativePhoto(from).then((f) => { if (f) onFile(f); }).catch((err) => setSampleErr(String((err as Error).message ?? err)));
+    nativePhoto(from).then((f) => { if (f) onFile(f); }).catch((err) => setSampleErr(cameraErrorText(err, t)));
   };
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];

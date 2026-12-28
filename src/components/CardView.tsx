@@ -20,6 +20,7 @@ import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited, shouldCountScan } from '../lib/limits';
 import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminderResult, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
 import { canReadReply, cardStatus, isCardDone } from '../lib/saved';
+import { cameraErrorText } from '../lib/scan-errors';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
 import { statusLabel, tv11 } from '../lib/v11-copy';
 import { CheckBox, DirectionLine, DIR_KEY, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
@@ -71,6 +72,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const [working, setWorking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [camErr, setCamErr] = useState<string | null>(null); // native camera failed while adding a page
   const [remind, setRemind] = useState<string | null>(null);
   const [askFollowUp, setAskFollowUp] = useState(false);
   // one object URL per page photo (page 1 = photo, then morePhotos)
@@ -243,7 +245,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
             </button>
           ))}
           {onAddPage && (
-            <label className="btn small secondary add-page" data-testid="add-page-btn" data-pro={limited ? '1' : undefined} onClick={(e) => { if (limited) { e.preventDefault(); setWall(true); return; } if (!isNative()) return; e.preventDefault(); nativePhoto('camera').then((f) => { if (f) onAddPage(f); }).catch(() => {}); }}>
+            <label className="btn small secondary add-page" data-testid="add-page-btn" data-pro={limited ? '1' : undefined} onClick={(e) => { if (limited) { e.preventDefault(); setWall(true); return; } if (!isNative()) return; e.preventDefault(); nativePhoto('camera').then((f) => { if (f) { setCamErr(null); onAddPage(f); } }).catch((err) => setCamErr(cameraErrorText(err, t))); }}>
               <input type="file" accept="image/*" hidden data-testid="add-page-input" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onAddPage(f); }} />
               {limited ? <IconStar size={18} /> : <IconPlus size={18} />} {t('add_page')}{proPill}
             </label>
@@ -252,6 +254,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
         <p className="small muted">{nPages > 1 ? `${t('pages_n', { n: nPages })}. ${t('page_edited_note')}` : t('add_page_hint')}</p>
       </section>}
       {error && <div className="alert error" role="alert" data-testid="page-error">{error}</div>}
+      {camErr && <div className="alert error" role="alert" data-testid="add-page-camera-error">{camErr}</div>}
       <div className="section-title">{t('where_from')}</div>
       {card.modeNote && <div className="alert info" data-testid="mode-note">{card.modeNote}</div>}
 

@@ -48,12 +48,42 @@ export async function nativePhoto(from: 'camera'): Promise<File | null> {
   try {
     const p = await Camera.getPhoto({ source: from === 'camera' ? CameraSource.Camera : CameraSource.Photos, resultType: CameraResultType.DataUrl, quality: 90, width: 3000, height: 3000, correctOrientation: true, saveToGallery: false });
     if (!p.dataUrl) return null;
-    const blob = await (await fetch(p.dataUrl)).blob();
+    // Decode the data: URL directly. fetch(dataUrl) is blocked by the app's Content-Security-Policy
+    // (connect-src 'self' does not allow data:), so every native camera photo failed with "Load failed" (WebKit)
+    // or "Failed to fetch" (Chromium/Android WebView).
+    let blob: Blob;
+    try { blob = dataUrlToBlob(p.dataUrl); } catch (e) { throw new CameraError('decode', (e as Error)?.message ?? String(e)); }
     return new File([blob], `photo.${p.format || 'jpeg'}`, { type: blob.type || 'image/jpeg' });
   } catch (e) {
-    if (/cancel/i.test((e as Error).message)) return null;
-    throw e;
+    if (e instanceof CameraError) throw e;
+    const msg = (e as Error)?.message ?? String(e);
+    if (/cancel/i.test(msg)) return null;
+    throw new CameraError(/denied|permission/i.test(msg) ? 'denied' : 'camera', msg);
   }
+}
+
+/** Which step of the native camera failed: opening/taking (camera), permission denied, or turning the result into a file (decode). */
+export class CameraError extends Error {
+  constructor(public readonly step: 'camera' | 'denied' | 'decode', msg: string) { super(msg); this.name = 'CameraError'; }
+}
+
+/** data:[<mime>][;base64],<data> -> Blob, without fetch (which the CSP blocks for data: URLs). */
+export function dataUrlToBlob(dataUrl: string): Blob {
+  const m = /^data:([^;,]*)?((?:;[^;,]*)*),([\s\S]*)$/.exec(dataUrl);
+  if (!m) throw new Error('camera result is not a data URL');
+  const type = m[1] || 'image/jpeg';
+  let bytes: Uint8Array<ArrayBuffer>;
+  if (/;base64/i.test(m[2] ?? '')) {
+    const bin = atob(m[3].replace(/\s/g, ''));
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } else {
+    const txt = decodeURIComponent(m[3]);
+    bytes = new Uint8Array(txt.length);
+    for (let i = 0; i < txt.length; i++) bytes[i] = txt.charCodeAt(i) & 0xff;
+  }
+  if (!bytes.length) throw new Error('camera result is empty');
+  return new Blob([bytes], { type });
 }
 
 // The old modulo is a divisor of the new one. Both releases used ten slots per hash.

@@ -13,7 +13,8 @@ import { extractRules } from './lib/extract';
 import { combinePages, combinedConfidence } from './lib/pages';
 import { cancelAllReminders, reconcileCardReminders, isNative } from './lib/native';
 import { stopSpeaking } from './lib/speech';
-import { loadBitmap, drawScaled, canvasToBlob, normalizeImage, ImageOpenError } from './lib/image';
+import { loadBitmap, drawScaled, canvasToBlob, normalizeImage } from './lib/image';
+import { processErrorText, isOcrLoadError } from './lib/scan-errors';
 import { isCardDone } from './lib/saved';
 import { clearRenewals } from './lib/renewals';
 import { clearAll, replaceCard, getCard, listCards, saveCard } from './lib/db';
@@ -189,7 +190,7 @@ export default function App() {
       await work(url);
     } catch (e) {
       console.error(e);
-      setError(e instanceof ImageOpenError ? t('err_image_open') : t('err_process', { msg: (e as Error).message }));
+      setError(processErrorText(e, t));
     } finally {
       setProgress(null);
       setPreview(null);
@@ -242,7 +243,7 @@ export default function App() {
       if (!sample && limited && shouldCountScan(card.ocrText)) countScan();
     } catch (e) {
       console.error(e);
-      setError(t('err_pdf', { msg: (e as Error).message }));
+      setError(isOcrLoadError(e) ? t('err_ocr_load', { msg: (e as Error).message }) : t('err_pdf', { msg: (e as Error).message }));
     } finally {
       setProgress(null);
       setPreview(null);
