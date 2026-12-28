@@ -3,6 +3,7 @@
 import type { CardStatus, Lang } from './types';
 import { cardLang } from './types';
 import type { RenewalCategory } from './renewals';
+import { platformV11Copy } from './android-copy';
 
 export const STATUS_LABELS: Record<CardStatus, Record<Lang, string>> = {
   action_required: { en: 'Action required', de: 'Handeln nötig', fr: 'Action requise', es: 'Requiere acción', it: 'Azione richiesta', pt: 'Ação necessária' },
@@ -108,7 +109,7 @@ export type V11Key = keyof typeof COPY;
 
 export function tv11(uiLang: string, key: V11Key, vars?: Record<string, string | number>): string {
   const L = cardLang(uiLang);
-  let s: string = COPY[key][L] ?? COPY[key].en;
+  let s: string = platformV11Copy(key, COPY[key][L] ?? COPY[key].en, L); // Android: phone Settings instead of iPhone Settings
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));
   return s;
 }

@@ -26,28 +26,28 @@
   <li><strong>Cards you save.</strong> Saved cards (the extracted fields, the text read from the photo, a small preview and the photos of the pages) are stored in the app's own storage on your phone (IndexedDB). They stay there until you delete them (Saved list or Settings → "Delete all saved cards"), or until you delete the app. In the web version, the browser may also clear this storage if the site is not installed and space runs low.</li>
   <li><strong>The card that is open.</strong> To survive an app update or a reload, the currently open card is kept temporarily in the app's session storage on your phone. It is removed when the session ends.</li>
   <li><strong>Settings.</strong> Your language and voice choices are stored on your phone in the app's local storage.</li>
-  <li><strong>Reminders.</strong> In the web version, "Remind me" creates a calendar file (.ics) that you can add to your own calendar. In the iPhone app, it schedules local notifications on your phone (3 days before the deadline and on the day). No server is involved.</li>
+  <li><strong>Reminders.</strong> In the web version, "Remind me" creates a calendar file (.ics) that you can add to your own calendar. In the iPhone and Android apps, it schedules local notifications on your phone (3 days before the deadline and on the day). No server is involved.</li>
   <li><strong>Sharing and PDF export.</strong> These only happen when you tap Share or PDF, and only go where you choose in your phone's share sheet.</li>
-  <li><strong>Backup files.</strong> Where available, "Back up all cards" creates one file with your saved cards and settings. It is saved only where you choose (for example Files or iCloud Drive). Restoring reads a file you pick and adds the cards to your phone; nothing is sent to us.</li>
+  <li><strong>Backup files.</strong> Where available, "Back up all cards" creates one file with your saved cards and settings. It is saved only where you choose (for example Files or iCloud Drive on iPhone, or Files or Google Drive on Android). Restoring reads a file you pick and adds the cards to your phone; nothing is sent to us.</li>
   <li><strong>Photo check.</strong> Before reading, the app checks on your phone whether a photo is too dark, blurred, tilted or cut off, and may suggest taking it again. Nothing is uploaded.</li>
   <li><strong>Read aloud and Easy Language.</strong> "Read aloud" uses your phone's built-in text-to-speech voices; the text stays on your phone. Easy Language is made by the app on your phone from the card.</li>
   <li><strong>Payment QR codes.</strong> The app can read a payment QR code on a letter (EPC/GiroCode, Swiss QR-bill) and can make one for your banking app. Both happen on your phone. The app never makes a payment; it shows the details so you can check them before you pay in your own banking app.</li>
   <li><strong>Date you received a letter.</strong> If you enter the date a letter arrived, it is used on your phone to work out the deadline and saved with the card.</li>
-  <li><strong>Reading languages.</strong> Document languages are read on your phone. The iPhone app ships with all language data. In the web version, the language data for some reading languages is downloaded once from the same site that hosts the app (GitHub Pages) the first time you use that language, then kept on your device.</li>
-  <li><strong>Purchases.</strong> The optional LetterScan Pro subscription is bought and managed through Apple's App Store. Purchases are handled by Apple; we receive no payment details (no card, bank or billing information). The app only asks Apple on your phone whether your subscription is active.</li>
+  <li><strong>Reading languages.</strong> Document languages are read on your phone. The iPhone and Android apps ship with all language data. In the web version, the language data for some reading languages is downloaded once from the same site that hosts the app (GitHub Pages) the first time you use that language, then kept on your device.</li>
+  <li><strong>Purchases.</strong> The optional LetterScan Pro subscription is bought and managed through Apple's App Store on iPhone or through Google Play on Android. Purchases are handled by Apple or Google; we receive no payment details (no card, bank or billing information). The app only asks the App Store or Google Play on your phone whether your subscription is active.</li>
 </ul>
 
 <h2>On-device only</h2>
-<p>LetterScan, both the iPhone app and the web version, reads and explains your documents entirely on your device and never sends your photos, document text or cards to anyone, including us.</p>
+<p>LetterScan, the iPhone app, the Android app and the web version, reads and explains your documents entirely on your device and never sends your photos, document text or cards to anyone, including us.</p>
 
 <h2>What we collect</h2>
 <p>Nothing. We (the developer) do not run a server for this app and do not receive your photos, documents, cards, settings or usage data. The app contains no analytics or advertising SDKs.</p>
-<p class="muted">The web version is hosted on GitHub Pages. Like any web host, GitHub may process technical data such as your IP address when your browser downloads the app files; see GitHub's privacy statement: <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>. The iPhone app ships with all its files and does not contact GitHub.</p>
+<p class="muted">The web version is hosted on GitHub Pages. Like any web host, GitHub may process technical data such as your IP address when your browser downloads the app files; see GitHub's privacy statement: <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub General Privacy Statement</a>. The iPhone and Android apps ship with all their files and do not contact GitHub.</p>
 
-<h2>Permissions (iPhone app)</h2>
+<h2>Permissions (iPhone and Android apps)</h2>
 <ul>
   <li><strong>Camera</strong>: to photograph a document. Only used when you tap "Take a photo".</li>
-  <li><strong>Photos</strong>: to open a photo or screenshot you pick. The app only sees the photo you choose.</li>
+  <li><strong>Photos</strong>: to open a photo or screenshot you pick. The app only sees the photo you choose. On Android, photos are picked with the system photo picker, which needs no photo permission.</li>
   <li><strong>Notifications</strong>: only if you tap "Remind me", for deadline reminders.</li>
 </ul>
 
