@@ -17,8 +17,9 @@ try {
     env: { ...process.env, VITE_PRO_ENABLED: 'true', BASE_PATH: '/' }, stdio: ['ignore', 'ignore', 'inherit'],
   });
   server = await preview({ build: { outDir }, preview: { host: '127.0.0.1', port: 4199, strictPort: true } });
-  browser = await launch('chromium');
-  const { name, ...mobile } = deviceProfile('chromium');
+  const eng = process.env.ENGINE || 'chromium';
+  browser = await launch(eng);
+  const { name, ...mobile } = deviceProfile(eng);
   const ctx = await browser.newContext({ ...mobile, locale: 'en-GB', serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const errors = [];
@@ -161,7 +162,7 @@ try {
     };
   });
   await click('renewal-save');
-  await page.getByText(/could not read or save renewals/i).waitFor();
+  await page.getByText(/could not read or save renewals|operation failed.*storage/i).waitFor();
   assert.equal(await id('renewal-title').inputValue(), 'Permit');
   await absent('renewal-item');
   await click('renewal-save');

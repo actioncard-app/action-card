@@ -371,22 +371,6 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           <button className="btn small secondary" onClick={() => copy('doc', card.reply.docText)}>{copied === 'doc' ? t('copied') : t('copy_lang', { lang: LANG_NAMES[card.reply.docLang] })}</button>
           {!limited && !done && <button className="btn small ghost" disabled={working || busy} onClick={markReplied} data-testid="mark-replied-btn"><IconCheck size={16} /> {tv11(ul, 'mark_replied')}</button>}
         </div>
-        {(card.repliedAt || card.followUpIso) && (
-          <p className="small muted" style={{ margin: '8px 0 0' }} data-testid="replied-log">
-            {!!card.repliedAt && tv11(ul, 'replied_on', { date: formatDateShort(new Date(card.repliedAt - new Date(card.repliedAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10), ul) })}
-            {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
-          </p>
-        )}
-        {!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)) && (
-          <div className="followup-box" data-testid="followup-box">
-            <span className="small">{tv11(ul, 'followup_prompt')}</span>
-            <div className="row-btns" style={{ marginTop: 6 }}>
-              <button type="button" className="btn tiny primary" onClick={() => setFollowUp(7)} data-testid="followup-7">{tv11(ul, 'followup_7')}</button>
-              <button type="button" className="btn tiny secondary" onClick={() => setFollowUp(14)} data-testid="followup-14">{tv11(ul, 'followup_14')}</button>
-              <button type="button" className="btn tiny ghost" onClick={() => setFollowUp(null)} data-testid="followup-none">{tv11(ul, 'followup_none')}</button>
-            </div>
-          </div>
-        )}
         {card.reply.docLang !== L && (
           <>
             <div className="field-label" style={{ marginTop: 14 }}>{t('same_reply', { lang: LANG_NAMES[L] })}</div>
@@ -395,6 +379,26 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
           </>
         )}
       </section>}
+      {((card.repliedAt || card.followUpIso) || (!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)))) && (
+        <section className="reply" data-testid="followup-section">
+          {(card.repliedAt || card.followUpIso) && (
+            <p className="small muted" style={{ margin: '0' }} data-testid="replied-log">
+              {!!card.repliedAt && tv11(ul, 'replied_on', { date: formatDateShort(new Date(card.repliedAt - new Date(card.repliedAt).getTimezoneOffset() * 60000).toISOString().slice(0, 10), ul) })}
+              {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
+            </p>
+          )}
+          {!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)) && (
+            <div className="followup-box" data-testid="followup-box">
+              <span className="small">{tv11(ul, 'followup_prompt')}</span>
+              <div className="row-btns" style={{ marginTop: 6 }}>
+                <button type="button" className="btn tiny primary" onClick={() => setFollowUp(7)} data-testid="followup-7">{tv11(ul, 'followup_7')}</button>
+                <button type="button" className="btn tiny secondary" onClick={() => setFollowUp(14)} data-testid="followup-14">{tv11(ul, 'followup_14')}</button>
+                <button type="button" className="btn tiny ghost" onClick={() => setFollowUp(null)} data-testid="followup-none">{tv11(ul, 'followup_none')}</button>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="section-title">{t('details')}</div>
       <FieldRow<DocType>
