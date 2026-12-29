@@ -24,7 +24,7 @@ import CardView from './components/CardView';
 import HistoryScreen from './components/HistoryScreen';
 import SettingsScreen from './components/SettingsScreen';
 import { LockScreen } from './components/LockScreen';
-import { disableAppLock, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
+import { resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
 import { Paywall, ProCtx, reminderDaysFor, SaveLimitDialog } from './components/ProPanel';
 import { proOwnedCached, refreshPro } from './lib/pro';
 import { rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
@@ -371,13 +371,7 @@ export default function App() {
   }, []);
   const closeCard = () => { if (history.state?.lsCard) history.back(); else closeCardNow(); };
 
-  if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={async () => {
-    try { await clearData(); } catch (e) { console.warn('[reset] clearData failed', e); }
-    if ('caches' in window) await caches.delete('share-target').catch(() => {});
-    try { localStorage.removeItem('actioncard.settings.v1'); } catch { /* ignore */ }
-    disableAppLock();
-    location.reload();
-  }} />;
+  if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={() => resetForgottenPin(clearData)} />;
 
   return (
     <UiLang.Provider value={ul}><ProCtx.Provider value={pro}>

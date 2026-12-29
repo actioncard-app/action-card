@@ -28,9 +28,9 @@ const HOLDER_LINE = /(kontoinhaber(?:in)?|empfanger|empfaenger|beguenstigter|beg
 
 function findAny(f: string, raw: string, list: string[]): string | null {
   for (const w of list) {
-    const re = new RegExp(`(?<![a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, 'i');
+    const re = new RegExp(`(^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z])`, 'i');
     const m = re.exec(f);
-    if (m) return lineOf(raw, f, m.index);
+    if (m) return lineOf(raw, f, m.index + m[1].length);
   }
   return null;
 }
@@ -57,7 +57,7 @@ export function scamHints(card: ActionCard): Hint[] {
   if ((m = SHORTENERS.exec(raw))) add('hint_shortlink', lineOf(raw, raw, m.index));
   if ((m = IP_URL.exec(raw))) add('hint_iplink', lineOf(raw, raw, m.index));
   else if ((m = HTTP_URL.exec(raw))) add('hint_http', lineOf(raw, raw, m.index));
-  const official = OFFICIAL.some((w) => new RegExp(`(?<![a-z])${w}(?![a-z])`).test(f));
+  const official = OFFICIAL.some((w) => new RegExp(`(^|[^a-z])${w}(?![a-z])`).test(f));
   if (official) {
     if ((m = FREEMAIL.exec(raw))) add('hint_freemail', lineOf(raw, raw, m.index));
     // a web address that names an authority but is not on an official domain, e.g. "finanzamt-zahlung.com"

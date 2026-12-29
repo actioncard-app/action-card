@@ -69,7 +69,13 @@ export function VoicePanel({ settings, onChange }: { settings: Settings; onChang
   const preview = async () => {
     if (playing) { stopSpeaking(); setPlaying(false); return; }
     setPlaying(true);
-    const o = await speak(t('voice_preview_text'), lang, () => setPlaying(false), gender);
+    let ended = false;
+    const o = await speak(t('voice_preview_text'), lang, error => {
+      ended = true;
+      setPlaying(false);
+      if (error) setMsg(t('speak_unavailable', { lang: langName }));
+    }, gender);
+    if (ended) return;
     if (o.result !== 'started') { setPlaying(false); setMsg(t(o.result === 'no-voice' ? 'speak_no_voice' : 'speak_unavailable', { lang: langName })); } else setMsg(null);
   };
   const download = async () => {

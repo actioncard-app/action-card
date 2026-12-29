@@ -143,6 +143,15 @@ export function disableAppLock(s: Store | null = defaultStore()): AppLockConfig 
   return cfg;
 }
 
+/** Let the lock screen report a failed erase. Only release the PIN after deletion succeeds. */
+export async function resetForgottenPin(clearData: () => Promise<void>): Promise<void> {
+  await clearData();
+  if ('caches' in window) await caches.delete('share-target').catch(() => {});
+  try { localStorage.removeItem('actioncard.settings.v1'); } catch { /* ignore */ }
+  disableAppLock();
+  location.reload();
+}
+
 export function updateAppLockOptions(
   patch: Partial<Pick<AppLockConfig, 'biometrics' | 'lockOnBackground'>>,
   s: Store | null = defaultStore(),

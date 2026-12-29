@@ -3,7 +3,7 @@
 // NOT VERIFIED ON A DEVICE: written and type-checked on Linux without Xcode. ocr.ts falls back to Tesseract whenever
 // this is unavailable, throws, or returns too little text, so the web/PWA and a broken native build keep working.
 import { registerPlugin } from '@capacitor/core';
-import type { ReadLang } from './types';
+import { RTL_LANGS, type ReadLang } from './types';
 
 export interface VisionLine { text: string; confidence: number; x: number; y: number; w: number; h: number }
 export interface VisionResult { lines: VisionLine[]; width: number; height: number; languages: string[]; revision?: number }
@@ -37,8 +37,8 @@ async function visionId(l: ReadLang, plugin: VisionPlugin): Promise<string> {
   return list.includes(code) ? code : list.find((x) => x.split('-')[0] === base) ?? code;
 }
 
-/** Order lines like a reader: top to bottom; boxes whose vertical centres are on the same row are joined left to right. */
-export function linesToText(lines: VisionLine[]): string {
+/** Order lines like a reader: top to bottom; order boxes within each row by its writing direction. */
+export function linesToText(lines: VisionLine[], language: ReadLang | 'he' | 'auto' = 'auto'): string {
   const sorted = [...lines].filter((l) => l.text.trim()).sort((a, b) => a.y + a.h / 2 - (b.y + b.h / 2));
   const rows: VisionLine[][] = [];
   for (const l of sorted) {
@@ -46,7 +46,11 @@ export function linesToText(lines: VisionLine[]): string {
     const c = l.y + l.h / 2;
     if (row && Math.abs(c - (row[0].y + row[0].h / 2)) < Math.min(row[0].h, l.h) * 0.5) row.push(l); else rows.push([l]);
   }
-  return rows.map((r) => r.sort((a, b) => a.x - b.x).map((l) => l.text.trim()).join('   ')).join('\n');
+  return rows.map((row) => {
+    const rtl = row.some(l => /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(l.text))
+      || ((RTL_LANGS.includes(language) || language === 'he') && !row.some(l => /\p{L}/u.test(l.text)));
+    return row.sort((a, b) => rtl ? b.x - a.x : a.x - b.x).map(l => l.text.trim()).join('   ');
+  }).join('\n');
 }
 /** Mean line confidence weighted by text length, as a 0..100 number like Tesseract's. */
 export function meanConfidence(lines: VisionLine[]): number {
@@ -63,5 +67,5 @@ export async function visionOcr(file: Blob, docLanguage: ReadLang | 'auto', plug
   const languages = docLanguage === 'auto' ? ALL_VISION_LANGS : [...new Set([await visionId(docLanguage, plugin), 'en-US'])];
   const res = await plugin.recognize({ image: await toBase64(file), languages, languageCorrection: true });
   const lines = res?.lines ?? [];
-  return { text: linesToText(lines), confidence: meanConfidence(lines), lines };
+  return { text: linesToText(lines, docLanguage), confidence: meanConfidence(lines), lines };
 }

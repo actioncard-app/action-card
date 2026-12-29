@@ -192,12 +192,12 @@ export function shortFirst(pieces: string[], firstMax = 60): string[] {
 
 /** Split normalized text into sentences of at most ~maxChars, breaking at commas if needed. */
 export function splitSentences(text: string, maxChars = 220): string[] {
-  const raw = text.replace(/\n+/g, '. ').split(/(?<=[.!?;:])\s+/).map(s => s.trim()).filter(s => /[a-z0-9]/i.test(s))
+  const raw = text.replace(/\n+/g, '. ').replace(/([.!?;:])\s+/g, '$1\n').split('\n').map(s => s.trim()).filter(s => /[a-z0-9]/i.test(s))
   const out: string[] = []
   for (const s of raw) {
     if (s.length <= maxChars) { out.push(s); continue }
     let cur = ''
-    for (const part of s.split(/(?<=,)\s+|\s+(?=and |or |but )/)) {
+    for (const part of s.replace(/,\s+/g, ',\n').split(/\n|\s+(?=and |or |but )/)) {
       if ((cur + ' ' + part).trim().length > maxChars && cur) { out.push(cur.trim()); cur = part }
       else cur = (cur + ' ' + part).trim()
       while (cur.length > maxChars) {

@@ -6,7 +6,7 @@
  */
 import type { Confidence, DeadlineCalc } from '../types';
 export type { DeadlineCalc };
-import { fold, foldDoc, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
+import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
 import type { DateCand } from './dates';
 
 const NUM_WORDS: Record<string, number> = {
@@ -37,7 +37,7 @@ const CALENDAR = ['calendar', 'clear', 'naturales', 'calendaires', 'francs', 'co
 const numAlt = [...Object.keys(NUM_WORDS), '\\d{1,3}'].sort((a, b) => b.length - a.length).join('|');
 const unitAlt = Object.keys(UNITS).sort((a, b) => b.length - a.length).join('|');
 const modAlt = [...BUSINESS, ...CALENDAR].join('|');
-const RE_REL = new RegExp(`(?<![a-z0-9])(${numAlt})\\s*(?:\\((\\d{1,3})\\)\\s*)?(?:(${modAlt})\\s+)?(${unitAlt})(?:\\s+(${modAlt}))?(?![a-z])`, 'g');
+const RE_REL = new RegExp(`(^|[^a-z0-9])(${numAlt})\\s*(?:\\((\\d{1,3})\\)\\s*)?(?:(${modAlt})\\s+)?(${unitAlt})(?:\\s+(${modAlt}))?(?![a-z])`, 'g');
 
 // what precedes "N days" for it to be a time limit
 const RE_TRIGGER = /(within|no later than|not later than|at the latest|no more than|innerhalb(?: von| einer frist von)?|binnen|frist von|dans un delai de|dans le delai de|dans les|sous|au plus tard|delai de|en un plazo de|en el plazo de|plazo de|dentro de(?: los)?|en los|entro(?: il termine di)?|nel termine di|termine di|no prazo de|prazo de|dentro do prazo de|no prazo maximo de|until|up to|bis zu|jusqu'a|hasta|fino a|ate)\s*$/;
@@ -167,7 +167,7 @@ export function findRelativeDeadlines(text: string, cands: DateCand[]): Relative
   let issue: ReturnType<typeof findIssueDate> | undefined;
   RE_REL.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = RE_REL.exec(f))) {
+  while ((m = execBounded(RE_REL, f))) {
     const numTok = m[1];
     const n = /^\d+$/.test(numTok) ? Number(numTok) : m[2] ? Number(m[2]) : NUM_WORDS[numTok];
     if (!n || n > 400) continue;

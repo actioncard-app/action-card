@@ -1,5 +1,5 @@
 import type { Field } from '../types';
-import { fold, foldDoc, phraseRe, snippetFor } from './normalize';
+import { execBounded, fold, foldDoc, phraseRe, snippetFor } from './normalize';
 
 // Labels that introduce a case / booking / file number (folded).
 const LABELS = [
@@ -20,7 +20,7 @@ export function findReference(text: string): Field<string> {
   reLabel.lastIndex = 0;
   const r = new RegExp(reLabel.source, 'g');
   let m: RegExpExecArray | null;
-  while ((m = r.exec(f))) {
+  while ((m = execBounded(r, f))) {
     const after = text.slice(m.index + m[0].length, m.index + m[0].length + 40);
     // optional "n.", "nº", "no.", ":" then the code (must contain a digit, >= 4 chars)
     // OCR often turns "n.º"/"nº" into "n.2" / "n.o" / "n°" / "ne", so accept those.
@@ -60,7 +60,7 @@ const reDose = phraseRe(DOSE_CUES.map((s) => fold(s)));
 export function findLabelQuote(text: string): Field<string> {
   const f = foldDoc(text);
   reDose.lastIndex = 0;
-  const m = new RegExp(reDose.source).exec(f);
+  const m = execBounded(reDose, f);
   if (!m) return { value: null, snippet: null, confidence: null };
   const ls = text.split('\n');
   let pos = 0, i = 0;

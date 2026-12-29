@@ -33,7 +33,7 @@ const STREETS: RegExp[] = [
   new RegExp(String.raw`\b\d{1,4}[a-z]?,?${W}+(?:rue|avenue|boulevard|bd|chemin|all[ée]e|impasse|place)${W}+(?:(?:de|du|des|la|le|les)${W}+){0,2}(?:${L}${W}?){1,4}`, 'gi'),
 ];
 // (never right after a date or number: "06.11.2026 Bitte" is a date, not a postcode; 19xx/20xx alone is a year)
-const POSTCODE = String.raw`(?<![\d.,/-])\b(?:D-|A-|CH-|F-|I-|E-|P-)?\d{5}${W}+${L}(?:(?:${W}|-)${L})?\b|(?<![\d.,/-])\b(?:\d{4}-\d{3}|(?!19|20)\d{4})${W}+${L}(?:(?:${W}|-)${L})?\b|\b[A-Z]{1,2}\d[A-Z\d]?${W}\d[A-Z]{2}\b`;
+const POSTCODE = String.raw`(^|[^\d.,/-])(?:\b(?:D-|A-|CH-|F-|I-|E-|P-)?\d{5}${W}+${L}(?:(?:${W}|-)${L})?\b|\b(?:\d{4}-\d{3}|(?!19|20)\d{4})${W}+${L}(?:(?:${W}|-)${L})?\b)|\b[A-Z]{1,2}\d[A-Z\d]?${W}\d[A-Z]{2}\b`;
 
 export function redact(text: string, opts: { known?: { value: string | null | undefined; kind: PiiKind }[] } = {}): Redaction {
   const map: Record<string, string> = {};
@@ -100,7 +100,10 @@ export function redact(text: string, opts: { known?: { value: string | null | un
   for (let i = 0; i < lines.length; i++) {
     const before = lines[i];
     for (const re of STREETS) lines[i] = lines[i].replace(re, (m) => (m.includes('[') ? m : ph('ADDRESS', m)));
-    lines[i] = lines[i].replace(rePost, (m) => (/^\d{4}\s+(?:EUR|Euro|Uhr|CHF)\b/i.test(m) ? m : ph('ADDRESS', m)));
+    lines[i] = lines[i].replace(rePost, (m, prefix = '') => {
+      const address = m.slice(prefix.length);
+      return /^\d{4}\s+(?:EUR|Euro|Uhr|CHF)\b/i.test(address) ? m : prefix + ph('ADDRESS', address);
+    });
     if (lines[i] !== before && i > 0) {
       const prev = lines[i - 1].trim();
       if (new RegExp(String.raw`^(?:(?:${TITLE})${W}+)?(?:${L}${W}){1,3}${L}$`).test(prev) && !ORG.test(prev) && prev.length < 45) lines[i - 1] = lines[i - 1].replace(prev, ph('NAME', prev));

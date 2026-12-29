@@ -124,11 +124,22 @@ function ocrVariants(p: string): string {
   return escapeRe(p).replace(/ /g, '\\s+').replace(/rn|m/g, (x) => (x === 'm' ? '(?:m|rn)' : '(?:rn|m)'));
 }
 
+/** The first capture is the left boundary. Exclude it from the match and source offsets. */
+export function execBounded(re: RegExp, text: string): RegExpExecArray | null {
+  const match = re.exec(text);
+  if (match) {
+    const [prefix] = match.splice(1, 1);
+    match.index += prefix.length;
+    match[0] = match[0].slice(prefix.length);
+  }
+  return match;
+}
+
 /** Build a regex that matches any of the (already folded) phrases on word boundaries (tolerating rn/m OCR swaps). */
 export function phraseRe(phrases: string[], flags = 'g'): RegExp {
   registerVocab(phrases);
   const sorted = [...phrases].sort((a, b) => b.length - a.length).map(ocrVariants);
-  return new RegExp(`(?<![a-z0-9])(?:${sorted.join('|')})(?![a-z0-9])`, flags);
+  return new RegExp(`(^|[^a-z0-9])(?:${sorted.join('|')})(?![a-z0-9])`, flags);
 }
 
 /** Find the closest cue phrase ending before `idx` within `window` chars. Returns distance and cue start. */
@@ -139,7 +150,7 @@ export function nearestCueBefore(folded: string, idx: number, re: RegExp, window
   re.lastIndex = 0;
   let m: RegExpExecArray | null;
   const r = new RegExp(re.source, 'g');
-  while ((m = r.exec(seg))) {
+  while ((m = execBounded(r, seg))) {
     const endAbs = from + m.index + m[0].length;
     const dist = idx - endAbs;
     if (!best || dist < best.dist) best = { dist, start: from + m.index, cue: m[0] };

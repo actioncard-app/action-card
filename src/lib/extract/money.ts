@@ -1,5 +1,5 @@
 import type { Confidence, DocType, Field, Money } from '../types';
-import { fold, foldDoc, phraseRe, nearestCueBefore, snippetFor } from './normalize';
+import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor } from './normalize';
 
 const CUR_SYMBOL: Record<string, string> = { '€': 'EUR', '£': 'GBP', '$': 'USD', 'us$': 'USD', 'r$': 'BRL', 'chf': 'CHF', 'eur': 'EUR', 'euro': 'EUR', 'euros': 'EUR', 'gbp': 'GBP', 'usd': 'USD', 'brl': 'BRL', 'fr.': 'CHF', 'sfr': 'CHF' };
 const CUR = '(€|£|us\\$|r\\$|\\$|chf|eur|euros?|gbp|usd|brl|sfr)';
@@ -58,7 +58,7 @@ interface Cand { amount: number; currency: string; start: number; end: number; d
 const BARE_LABELS = ['total due', 'amount due', 'amountdue', 'totaldue', 'balance due', 'balance', 'total to pay', 'to pay', 'amount', 'total',
   'rechnungsbetrag', 'gesamtbetrag', 'zu zahlen', 'betrag', 'summe', 'montant a payer', 'total a payer', 'a payer', 'montant', 'solde',
   'importe a pagar', 'total a pagar', 'a pagar', 'importe', 'importo da pagare', 'totale da pagare', 'da pagare', 'importo', 'totale', 'valor a pagar', 'valor', 'montante'];
-const RE_BARE = new RegExp(`(?<![a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\\S\\n]*:?[^\\S\\n]*(\\d{1,3}(?:[.,\\u2009 ]\\d{3})*[.,]\\d{2})(?![\\d.,]|[^\\S\\n]?\\d)`, 'g');
+const RE_BARE = new RegExp(`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\\S\\n]*:?[^\\S\\n]*(\\d{1,3}(?:[.,\\u2009 ]\\d{3})*[.,]\\d{2})(?![\\d.,]|[^\\S\\n]?\\d)`, 'g');
 
 export function findAmounts(text: string): Cand[] {
   const f = foldDoc(text);
@@ -66,10 +66,10 @@ export function findAmounts(text: string): Cand[] {
   // "€ 35.50" and "35,50 €" forms; the space must not be a line break. When both overlap (e.g. "35,50 € 1" read
   // with a stray margin digit) the reading with more digits wins, instead of whichever regex ran first.
   // Prefix form also accepts "£214 60" (decimal separator lost by OCR: a space then exactly 2 digits).
-  const res = [new RegExp(`(?<![a-z])${CUR}[^\\S\\n]?(?:(\\d{1,4} \\d{2})(?![\\d.,]|[^\\S\\n]?\\d)|${NUM})`, 'g'), new RegExp(`(?<![\\d.,])${NUM}[^\\S\\n]?${CUR_AFTER}(?![a-z])`, 'g')];
+  const res = [new RegExp(`(^|[^a-z])${CUR}[^\\S\\n]?(?:(\\d{1,4} \\d{2})(?![\\d.,]|[^\\S\\n]?\\d)|${NUM})`, 'g'), new RegExp(`(^|[^\\d.,])${NUM}[^\\S\\n]?${CUR_AFTER}(?![a-z])`, 'g')];
   res.forEach((re, k) => {
     let m: RegExpExecArray | null;
-    while ((m = re.exec(f))) {
+    while ((m = execBounded(re, f))) {
       const cur = k === 0 ? m[1] : m[2];
       const lostDecimal = k === 0 && !!m[2];
       const num = k === 0 ? (m[2] ? m[2].replace(' ', '.') : m[3]) : m[1];
@@ -92,7 +92,7 @@ export function findAmounts(text: string): Cand[] {
   const docCur = (() => { const n = new Map<string, number>(); for (const c of all) n.set(c.currency, (n.get(c.currency) ?? 0) + 1); return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''; })();
   let mb: RegExpExecArray | null;
   RE_BARE.lastIndex = 0;
-  while ((mb = RE_BARE.exec(f))) {
+  while ((mb = execBounded(RE_BARE, f))) {
     const amount = parseAmount(mb[2]);
     if (amount === null || amount <= 0) continue;
     const start = mb.index + mb[0].length - mb[2].length;

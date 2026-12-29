@@ -84,15 +84,17 @@ export interface SpeakOutcome { result: SpeakResult; voice?: VoiceInfo; genderMa
 let endSub: { remove: () => Promise<void> } | null = null;
 // Bumped by stopSpeaking(): a speak() that is still loading voices/model must not start talking after a stop.
 let speakGen = 0;
-/** Speak text in lang with the best voice (and the chosen gender if one exists). onEnd runs once speaking stops. */
-export async function speak(text: string, lang: string, onEnd?: () => void, gender: VoiceGender = 'auto'): Promise<SpeakOutcome> {
+/** Speak text in lang with the best voice (and the chosen gender if one exists). onEnd receives an error if playback fails after starting. */
+export async function speak(text: string, lang: string, onEnd?: (error?: Error) => void, gender: VoiceGender = 'auto'): Promise<SpeakOutcome> {
   if (!speechAvailable()) return { result: 'unavailable' };
   const gen = speakGen;
   const stopped = (): SpeakOutcome => ({ result: 'started' });
   // iPhone app: natural offline voice first (if installed for this language), the iPhone's voices otherwise
   // natural voices are LetterScan Pro (free Core reads with the iPhone's built-in voice)
   if (isNative() && !coreLimited(proOwnedCached()) && (loadSettings().voiceKind ?? 'natural') === 'natural' && hasNeuralFor(lang)) {
-    neuralStop();
+    // Drain the previous cancellation before subscribing to this utterance's events.
+    await neuralStop();
+    if (gen !== speakGen) return stopped();
     const neuralStarted = await neuralSpeak(text, lang, gender, onEnd);
     if (gen !== speakGen) { neuralStop(); return stopped(); }
     if (neuralStarted) {
@@ -122,7 +124,10 @@ export async function speak(text: string, lang: string, onEnd?: () => void, gend
   if (wv) { try { u.voice = wv; } catch { /* keep lang only */ } }
   u.rate = 0.95; u.pitch = 1;
   u.onend = () => onEnd?.();
-  u.onerror = () => onEnd?.();
+  u.onerror = ({ error }) => {
+    if (gen === speakGen && error !== 'canceled' && error !== 'interrupted') onEnd?.(new Error(error));
+    else onEnd?.();
+  };
   speechSynthesis.speak(u);
   return { result: 'started', voice: voice ?? undefined, genderMatched };
 }

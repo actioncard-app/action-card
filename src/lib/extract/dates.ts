@@ -1,7 +1,7 @@
 import { hotelActionDate, hotelStatus } from './hotel';
 import type { Confidence, DateSeen, DeadlineCalc, DeadlineKind, DocType, Field, OtherDeadline } from '../types';
 import { findRelativeDeadlines } from './relative';
-import { fold, foldDoc, registerVocab, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
+import { execBounded, fold, foldDoc, registerVocab, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
 
 // Month names (folded) in en, de, fr, es, it, pt, incl. common abbreviations.
 const MONTHS: [string, number][] = [];
@@ -44,7 +44,8 @@ const yr = (s: string) => (s.length === 2 ? 2000 + Number(s) : Number(s));
 
 /** Fix common OCR confusions inside digit groups (O->0, l/I->1) without changing length. */
 function digitFix(f: string): string {
-  return f.replace(/(?<=\d)[oO](?=\d)|(?<=\d[./-])[oO]|[oO](?=\d[./-]\d)/g, '0').replace(/(?<=\d)[lI|](?=\d)/g, '1');
+  return f.replace(/(\d)[oO](?=\d)|(\d[./-])[oO]|[oO](?=\d[./-]\d)/g, (_m, digit, group) => (digit ?? group ?? '') + '0')
+    .replace(/(\d)[lI|](?=\d)/g, (_m, digit) => digit + '1');
 }
 
 export function findDates(text: string, opts: { englishUS?: boolean } = {}): DateCand[] {
@@ -58,26 +59,26 @@ export function findDates(text: string, opts: { englishUS?: boolean } = {}): Dat
   };
   let m: RegExpExecArray | null;
   // 1) ISO yyyy-mm-dd
-  const reIso = /(?<!\d)((?:19|20)\d{2})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/g;
-  while ((m = reIso.exec(f))) {
+  const reIso = /(^|\D)((?:19|20)\d{2})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/g;
+  while ((m = execBounded(reIso, f))) {
     const [y, mo, d] = [+m[1], +m[2], +m[3]];
     if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous: false });
   }
   // 2) written: 7 novembre 2026 / 15 de octubre de 2026 / 30. Oktober 2026 / 26 October 2026 / 12 Oct 2026
-  const reW = new RegExp(`(?<!\\d)(\\d{1,2})(?:\\.|º|°|er|st|nd|rd|th)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\.?,?\\s*(?:de\\s+|del\\s+)?((?:19|20)\\d{2})(?!\\d)`, 'g');
-  while ((m = reW.exec(f))) {
+  const reW = new RegExp(`(^|\\D)(\\d{1,2})(?:\\.|º|°|er|st|nd|rd|th)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\.?,?\\s*(?:de\\s+|del\\s+)?((?:19|20)\\d{2})(?!\\d)`, 'g');
+  while ((m = execBounded(reW, f))) {
     const [d, mo, y] = [+m[1], MONTH_MAP.get(m[2])!, +m[3]];
     if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous: false });
   }
   // 3) English: October 26, 2026 / Oct 26 2026
-  const reE = new RegExp(`(?<![a-z])(${MONTH_ALT})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:19|20)\\d{2})(?!\\d)`, 'g');
-  while ((m = reE.exec(f))) {
+  const reE = new RegExp(`(^|[^a-z])(${MONTH_ALT})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+((?:19|20)\\d{2})(?!\\d)`, 'g');
+  while ((m = execBounded(reE, f))) {
     const [mo, d, y] = [MONTH_MAP.get(m[1])!, +m[2], +m[3]];
     if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous: false });
   }
   // 4) numeric d.m.y / d/m/y / d-m-y (2- or 4-digit year)
-  const reN = /(?<![\d.,/])(\d{1,2})\s?([./-])\s?(\d{1,2})\s?\2\s?((?:19|20)?\d{2})(?![\d])/g;
-  while ((m = reN.exec(f))) {
+  const reN = /(^|[^\d.,/])(\d{1,2})\s?([./-])\s?(\d{1,2})\s?\3\s?((?:19|20)?\d{2})(?![\d])/g;
+  while ((m = execBounded(reN, f))) {
     const a = +m[1], b = +m[3], y = yr(m[4]);
     let d = a, mo = b, ambiguous = false;
     if (a <= 12 && b <= 12 && a !== b) {
@@ -87,8 +88,8 @@ export function findDates(text: string, opts: { englishUS?: boolean } = {}): Dat
     if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous });
   }
   // 5) month/year only (typical medicine expiry: EXP 03/2028, 2028-03) -> last day of month
-  const reMY = /(?<![\d./-])(\d{1,2})\s?[./-]\s?((?:19|20)\d{2})(?![\d./-])/g;
-  while ((m = reMY.exec(f))) {
+  const reMY = /(^|[^\d./-])(\d{1,2})\s?[./-]\s?((?:19|20)\d{2})(?![\d./-])/g;
+  while ((m = execBounded(reMY, f))) {
     let mo = +m[1], repaired: string | undefined;
     const y = +m[2];
     if (mo > 12) {
@@ -98,14 +99,14 @@ export function findDates(text: string, opts: { englishUS?: boolean } = {}): Dat
     }
     if (mo >= 1 && mo <= 12) push({ iso: iso(y, mo, lastDay(y, mo)), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'month', ambiguous: false, repaired });
   }
-  const reYM = /(?<![\d./-])((?:19|20)\d{2})\s?[./-]\s?(\d{1,2})(?![\d./-])/g;
-  while ((m = reYM.exec(f))) {
+  const reYM = /(^|[^\d./-])((?:19|20)\d{2})\s?[./-]\s?(\d{1,2})(?![\d./-])/g;
+  while ((m = execBounded(reYM, f))) {
     const y = +m[1], mo = +m[2];
     if (mo >= 1 && mo <= 12) push({ iso: iso(y, mo, lastDay(y, mo)), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'month', ambiguous: false });
   }
   // written month + year only: "EXP: MAR 2028"
-  const reWMY = new RegExp(`(?<![a-z\\d])(${MONTH_ALT})\\.?\\s*((?:19|20)\\d{2})(?!\\d)`, 'g');
-  while ((m = reWMY.exec(f))) {
+  const reWMY = new RegExp(`(^|[^a-z\\d])(${MONTH_ALT})\\.?\\s*((?:19|20)\\d{2})(?!\\d)`, 'g');
+  while ((m = execBounded(reWMY, f))) {
     const mo = MONTH_MAP.get(m[1])!, y = +m[2];
     push({ iso: iso(y, mo, lastDay(y, mo)), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'month', ambiguous: false });
   }

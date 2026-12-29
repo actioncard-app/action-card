@@ -218,9 +218,16 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["ok": true])
         genQueue.async {
             guard let loadMs = self.ensureEngine(lang), let tts = self.tts else {
-                self.notifyListeners("neuralError", data: ["message": "Voice not installed: \(lang)"]); return
+                DispatchQueue.main.async { self.fail(gen, "Could not load voice: \(lang)") }
+                return
             }
-            DispatchQueue.main.sync { self.pending = 0; self.genDone = false; self.scheduledSec = 0; self.idleWork?.cancel(); self.setupAudio(rate: Double(self.ttsRate)) }
+            let ready = DispatchQueue.main.sync { () -> Bool in
+                guard gen == self.generation else { return false }
+                self.pending = 0; self.genDone = false; self.scheduledSec = 0; self.idleWork?.cancel()
+                do { try self.setupAudio(rate: Double(self.ttsRate)); return true }
+                catch { self.fail(gen, error.localizedDescription); return false }
+            }
+            guard ready else { return }
             var first = true
             for (pi, piece) in pieces.enumerated() {
                 self.notifyListeners("neuralProgress", data: ["piece": pi, "of": pieces.count, "ms": (CFAbsoluteTimeGetCurrent() - t0) * 1000])
@@ -255,17 +262,15 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
                     let firstMs = (CFAbsoluteTimeGetCurrent() - t0) * 1000
                     DispatchQueue.main.async {
                         if gen != self.generation { return }
-                        let canPlay = self.audio.isRunning
+                        guard self.audio.isRunning else { self.fail(gen, "Audio output unavailable"); return }
                         self.scheduledSec += Double(n) / Double(a_rate)
-                        if canPlay {
-                            self.pending += 1
-                            self.player.scheduleBuffer(buf) { DispatchQueue.main.async { self.bufferDone(gen) } }
-                        }
+                        self.pending += 1
+                        self.player.scheduleBuffer(buf) { DispatchQueue.main.async { self.bufferDone(gen) } }
                         if isFirst {
                             self.playStart = CFAbsoluteTimeGetCurrent()
-                            if canPlay { self.player.play() }
+                            self.player.play()
                             self.notifyListeners("neuralStart", data: ["firstAudioMs": firstMs, "loadMs": loadMs,
-                                                                       "footprintMB": Self.footprintMB(), "audioOutput": canPlay,
+                                                                       "footprintMB": Self.footprintMB(), "audioOutput": true,
                                                                        "sampleRate": Int(self.ttsRate), "sentences": pieces.count])
                         }
                     }
@@ -273,15 +278,26 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             DispatchQueue.main.async {
                 if gen != self.generation { return }
+                guard self.scheduledSec > 0 else { self.fail(gen, "Voice produced no audio"); return }
                 self.genDone = true
                 self.notifyListeners("neuralGenerated", data: ["audioSec": self.scheduledSec,
                                                                "playedSec": CFAbsoluteTimeGetCurrent() - self.playStart, "pending": self.pending])
-                if self.pending == 0 { self.finish(gen, reason: first ? "empty" : "finished"); return }
-                // fallback: if buffer callbacks never arrive (no audio route), end when the audio should be over
+                if self.pending == 0 { self.finish(gen, reason: "finished"); return }
+                // Missing buffer callbacks can indicate a lost audio route.
                 let left = max(0, self.scheduledSec - (CFAbsoluteTimeGetCurrent() - self.playStart)) + 1.0
-                DispatchQueue.main.asyncAfter(deadline: .now() + left) { self.finish(gen, reason: "finished") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + left) { self.fail(gen, "Audio playback timed out") }
             }
         }
+    }
+
+    private func fail(_ gen: Int, _ message: String) {
+        guard gen == generation else { return }
+        generation += 1
+        player.stop()
+        pending = 0
+        genDone = true
+        notifyListeners("neuralError", data: ["message": message])
+        scheduleIdleRelease()
     }
 
     private func bufferDone(_ gen: Int) {
@@ -304,16 +320,16 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         DispatchQueue.main.asyncAfter(deadline: .now() + 90, execute: w)
     }
 
-    private func setupAudio(rate: Double) {
+    private func setupAudio(rate: Double) throws {
         let s = AVAudioSession.sharedInstance()
-        try? s.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try? s.setActive(true)
+        try s.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try s.setActive(true)
         if attachedRate != rate {
             audio.disconnectNodeOutput(player)
             audio.connect(player, to: audio.mainMixerNode, format: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1))
             attachedRate = rate
         }
-        if !audio.isRunning { try? audio.start() }
+        if !audio.isRunning { try audio.start() }
     }
 
     private func stopPlayback() {
@@ -470,7 +486,7 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         // reference codes with letters and digits (AB12-345): letters as they are, digits one by one
         sub("\\b(?=[A-Za-z]*\\d)(?=\\d*[A-Za-z])[A-Za-z0-9]{2,}(?:[-/][A-Za-z0-9]+)*\\b") { g in
-            " " + g[0].compactMap { ch -> String? in ch.isNumber ? say(Int(String(ch))!) : ch.isLetter ? String(ch).uppercased() : nil }.joined(separator: " ") + " " }
+            " " + g[0].compactMap { ch -> String? in ch.wholeNumberValue.map(say) ?? (ch.isLetter ? String(ch).uppercased() : nil) }.joined(separator: " ") + " " }
         // dates 30.11.2026 / 30/11/2026 / 2026-11-30
         sub("\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b") { g in
             guard let y = Int(g[1]), let m = Int(g[2]), let d = Int(g[3]), (1...12).contains(m), (1...31).contains(d) else { return nil }
@@ -497,14 +513,14 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             return m == 0 ? " \(say(h)) " : " \(say(h)) \(say(m)) " }
         // long digit runs (phone, IBAN parts, references): digit by digit
         sub("\\d[\\d /-]{5,}\\d") { g in
-            let ds = g[0].filter { $0.isNumber }
-            return ds.count >= 6 ? " " + ds.map { say(Int(String($0))!) }.joined(separator: " ") + " " : nil }
+            let ds = g[0].compactMap(\.wholeNumberValue)
+            return ds.count >= 6 ? " " + ds.map(say).joined(separator: " ") + " " : nil }
         // grouped thousands 1.234 and decimals 3,5
         sub("\\b\\d{1,3}(?:[.\u{00a0}]\\d{3})+\\b") { g in Int(g[0].filter { $0.isNumber }).map { " \(say($0)) " } }
         sub("\\b(\\d+)[,.](\\d+)\\b") { g in
             guard let a = Int(g[1]) else { return nil }
             let sep = ["de": "Komma", "es": "coma", "fr": "virgule", "pl": "przecinek", "pt": "vírgula", "ro": "virgulă"][lang] ?? ","
-            return " \(say(a)) \(sep) " + g[2].map { say(Int(String($0))!) }.joined(separator: " ") + " " }
+            return " \(say(a)) \(sep) " + g[2].compactMap(\.wholeNumberValue).map(say).joined(separator: " ") + " " }
         sub("\\d+") { g in Int(g[0]).map { " \(say($0)) " } }
         t = t.replacingOccurrences(of: "\u{00AD}", with: "")
         t = t.replacingOccurrences(of: "&", with: lang == "de" ? " und " : lang == "fr" ? " et " : lang == "pl" ? " i " : lang == "ro" ? " și " : " y ")

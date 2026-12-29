@@ -76,6 +76,6 @@ export default defineConfig({
       },
     }),
   ],
-  build: { chunkSizeWarningLimit: 1200 },
+  build: { target: ['safari15', 'ios15'], chunkSizeWarningLimit: 1200 },
   preview: { host: '0.0.0.0', port: 4173, strictPort: true },
 });

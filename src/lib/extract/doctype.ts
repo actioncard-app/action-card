@@ -1,6 +1,6 @@
 import { knownWordCount } from './language';
 import type { DocType, Field, Confidence } from '../types';
-import { fold, foldDoc, phraseRe, snippetFor } from './normalize';
+import { execBounded, fold, foldDoc, phraseRe, snippetFor } from './normalize';
 
 // Folded (lowercase, no accents) keywords. weight 3 = strong, specific phrase; 1 = supporting word.
 const KW: Record<Exclude<DocType, 'unknown'>, [string, number][]> = {
@@ -148,7 +148,7 @@ export function detectDocType(text: string): Field<DocType> & { scores: Record<s
       if (n) {
         s += w * (1 + (n - 1) * 0.3);
         re.lastIndex = 0;
-        const m = re.exec(f);
+        const m = execBounded(re, f);
         if (m && (!firstHit[type] || w > firstHit[type].w)) firstHit[type] = { start: m.index, end: m.index + m[0].length, w };
       }
     }
@@ -163,7 +163,7 @@ export function detectDocType(text: string): Field<DocType> & { scores: Record<s
     if (type === 'medicine_label') {
       s += Math.min(3, (f.match(/\d\s?(mg|ml|µg|mcg)\b/g) ?? []).length) * 1.5;
       // pack expiry code "EXP 02/2028" / "Scad. 11/2027" / "Verw. bis 08.2027" (month/year only) is typical of medicine packs
-      if (/(?<![a-z])(exp|scad|cad|val|verw\.?\s*bis|verwendbar bis)\.?\s*:?\s*\d{2}\s*[\/.-]\s*(\d{4}|\d{2})(?![\/.\-]?\d)/.test(f)) s += 3;
+      if (/(?:^|[^a-z])(exp|scad|cad|val|verw\.?\s*bis|verwendbar bis)\.?\s*:?\s*\d{2}\s*[\/.-]\s*(\d{4}|\d{2})(?![\/.\-]?\d)/.test(f)) s += 3;
     }
     scores[type] = Math.round(s * 10) / 10;
   }
@@ -190,7 +190,7 @@ function cleanestHit(text: string, f: string, list: (readonly [RegExp, number])[
   for (const [re, w] of list) {
     re.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = re.exec(f))) {
+    while ((m = execBounded(re, f))) {
       const ls = f.lastIndexOf('\n', m.index - 1) + 1, le = f.indexOf('\n', m.index) < 0 ? f.length : f.indexOf('\n', m.index);
       const line = text.slice(ls, le);
       const words = line.match(/\p{L}+/gu) ?? [];

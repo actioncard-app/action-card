@@ -32,7 +32,13 @@ export function ListenBox({ card }: { card: ActionCard }) {
     const lang = what === 'card' ? L : (docLang ?? 'en') as UiLangCode;
     const text = what === 'card' ? sentences.join(' ') : card.ocrText;
     setSpeaking(what);
-    const o = await speak(text, SPEECH_LANG[lang], () => setSpeaking((s) => (s === what ? null : s)), gender);
+    let ended = false;
+    const o = await speak(text, SPEECH_LANG[lang], error => {
+      ended = true;
+      setSpeaking((s) => (s === what ? null : s));
+      if (error) setMsg(t('speak_unavailable', { lang: UI_LANG_NAMES[lang] }));
+    }, gender);
+    if (ended) return;
     if (o.result !== 'started') { setSpeaking(null); setMsg(t(o.result === 'no-voice' ? 'speak_no_voice' : 'speak_unavailable', { lang: UI_LANG_NAMES[lang] })); return; }
     setMsg(o.voice && !o.genderMatched ? t(gender === 'male' ? 'voice_no_male' : 'voice_no_female', { lang: UI_LANG_NAMES[lang], name: o.voice.name }) : null);
   };

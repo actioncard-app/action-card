@@ -27,6 +27,14 @@ export function neuralVoiceFor(lang: string, gender: 'auto' | 'female' | 'male')
 }
 
 interface Status { available: boolean; packs: Record<string, { installed: boolean; bundled: boolean }>; footprintMB?: number; state?: Record<string, unknown> }
+interface NeuralEvents {
+  neuralProgress: { piece: number; of: number; ms: number }
+  neuralStart: NeuralTiming & { audioOutput?: boolean }
+  neuralEnd: NeuralTiming
+  neuralGenerated: { audioSec: number; playedSec: number }
+  neuralError: { message?: string }
+  neuralDownload: { lang: string; received: number; total: number }
+}
 interface NeuralPlugin {
   status(): Promise<Status>
   lookup(o: { words: string[] }): Promise<{ found: Record<string, string> }>
@@ -36,7 +44,7 @@ interface NeuralPlugin {
   download(o: { lang: string; files: { name: string; url: string; sha256: string; bytes: number }[] }): Promise<{ ok: boolean }>
   remove(o: { lang: string }): Promise<void>
   normalize(o: { text: string; lang: string }): Promise<{ text: string }>
-  addListener(ev: string, fn: (d: any) => void): Promise<{ remove: () => Promise<void> }>
+  addListener<K extends keyof NeuralEvents>(ev: K, fn: (d: NeuralEvents[K]) => void): Promise<{ remove: () => Promise<void> }>
 }
 export const NeuralSpeech = registerPlugin<NeuralPlugin>('NeuralSpeech')
 
@@ -61,7 +69,7 @@ export async function neuralInstalled(lang: string): Promise<boolean> {
 /** Split text into sentences for the character voices. */
 export function splitPlain(text: string, max = 240): string[] {
   const out: string[] = []
-  for (const s of text.replace(/([,;:.!?])\s*\n+\s*/g, '$1 ').replace(/\s*\n+\s*/g, '. ').split(/(?<=[.!?;:])\s+/)) {
+  for (const s of text.replace(/([,;:.!?])\s*\n+\s*/g, '$1 ').replace(/\s*\n+\s*/g, '. ').replace(/([.!?;:])\s+/g, '$1\n').split('\n')) {
     let t = s.trim(); if (!/\p{L}|\d/u.test(t)) continue
     while (t.length > max) { const c = t.lastIndexOf(' ', max); out.push(t.slice(0, c > 0 ? c : max)); t = t.slice(c > 0 ? c : max).trim() }
     out.push(t)
@@ -69,15 +77,19 @@ export function splitPlain(text: string, max = 240): string[] {
   return out
 }
 
-export interface NeuralTiming { firstAudioMs?: number; loadMs?: number; footprintMB?: number; peakMB?: number; reason?: string; g2pMs?: number }
+export interface NeuralTiming { firstAudioMs?: number; loadMs?: number; footprintMB?: number; peakMB?: number; reason?: string; message?: string; g2pMs?: number }
 export let lastTiming: NeuralTiming = {}
 let subs: { remove: () => Promise<void> }[] = []
 
 /** Speak with the natural voice. Resolves false if it cannot (caller falls back to the iPhone voice). */
-export async function neuralSpeak(text: string, lang: string, gender: 'auto' | 'female' | 'male', onEnd?: () => void, speed = 1): Promise<boolean> {
+export async function neuralSpeak(text: string, lang: string, gender: 'auto' | 'female' | 'male', onEnd?: (error?: Error) => void, speed = 1): Promise<boolean> {
   if (!isNative() || !hasNeuralFor(lang) || !(await neuralInstalled(lang))) return false
   const L = baseLang(lang)
-  await Promise.all(subs.map((s) => s.remove().catch(() => {}))); subs = []
+  const previous = subs
+  const current: typeof subs = []
+  subs = current
+  await Promise.all(previous.map(s => s.remove().catch(() => {})))
+  const cleanup = () => current.splice(0).forEach(s => s.remove().catch(() => {}))
   lastTiming = {}
   try {
     let args: Parameters<NeuralPlugin['speak']>[0]
@@ -92,23 +104,34 @@ export async function neuralSpeak(text: string, lang: string, gender: 'auto' | '
       if (!sentences.length) return false
       args = { lang: L, sentences, sid: 0, speed }
     }
-    subs.push(await NeuralSpeech.addListener('neuralStart', (d) => { Object.assign(lastTiming, d) }))
     let ended = false
-    const end = (d: any) => { if (ended) return; ended = true; Object.assign(lastTiming, d); subs.forEach((s) => s.remove().catch(() => {})); subs = []; onEnd?.() }
-    subs.push(await NeuralSpeech.addListener('neuralEnd', end))
-    // safety net: when all audio is generated, end at the latest when it should have finished playing
-    subs.push(await NeuralSpeech.addListener('neuralGenerated', (d) => {
-      const left = Math.max(0, (Number(d?.audioSec) || 0) - (Number(d?.playedSec) || 0)) + 1.5
-      setTimeout(() => end({ reason: 'finished', by: 'timer' }), left * 1000)
+    const end = (d: NeuralTiming) => {
+      if (ended || current !== subs) return
+      ended = true
+      Object.assign(lastTiming, d)
+      cleanup()
+      const failed = d.reason === 'error' || d.reason === 'empty'
+      onEnd?.(failed ? new Error(d.message || 'Natural voice playback failed') : undefined)
+    }
+    current.push(await NeuralSpeech.addListener('neuralStart', d => {
+      Object.assign(lastTiming, d)
+      if (d.audioOutput === false) end({ reason: 'error', message: 'Audio output unavailable' })
     }))
-    subs.push(await NeuralSpeech.addListener('neuralError', (d) => end({ reason: 'error', message: d?.message })))
-    await NeuralSpeech.speak(args)
+    current.push(await NeuralSpeech.addListener('neuralEnd', end))
+    // Safety net if the native completion event is lost.
+    current.push(await NeuralSpeech.addListener('neuralGenerated', d => {
+      const left = Math.max(0, (Number(d?.audioSec) || 0) - (Number(d?.playedSec) || 0)) + 1.5
+      setTimeout(() => end({ reason: 'error', message: 'Audio playback timed out' }), left * 1000)
+    }))
+    current.push(await NeuralSpeech.addListener('neuralError', d => end({ reason: 'error', message: d?.message })))
+    if (!(await NeuralSpeech.speak(args)).ok) { cleanup(); return false }
     return true
   } catch {
+    cleanup()
     return false
   }
 }
-export const neuralStop = () => { if (isNative()) NeuralSpeech.stop().catch(() => {}) }
+export const neuralStop = async () => { if (isNative()) await NeuralSpeech.stop().catch(() => {}) }
 
 export async function downloadPack(lang: string, onProgress?: (pct: number) => void): Promise<void> {
   const L = baseLang(lang) as Exclude<NeuralLang, 'en'>
