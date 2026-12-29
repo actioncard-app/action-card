@@ -57,7 +57,7 @@ export function LockScreen({
     setBusy(true);
     const ok = await verifyPasscode(code).catch(() => null);
     setBusy(false);
-    if (ok === null) { setErr('Cannot access privacy lock storage.'); return; }
+    if (ok === null) { setErr(tv11(userLanguage, 'lock_storage')); return; }
     setRetryAt(loadAppLock().retryAt ?? 0);
     if (ok) {
       setCode('');
@@ -94,7 +94,7 @@ export function LockScreen({
           data-testid="lock-code-input"
           autoFocus
         />
-        {config.unreadable && <p role="alert">Cannot read privacy lock. Retry after checking storage or reset this device’s LetterScan data.</p>}
+        {config.unreadable && <p role="alert">{tv11(userLanguage, 'lock_storage')}</p>}
         {!!retryAt && <p role="status" data-testid="lock-wait">{tv11(userLanguage, 'lock_wait', { n: Math.max(1, Math.ceil((retryAt - now) / 1000)) })}</p>}
         {err && <div className="alert error small" role="alert" data-testid="lock-error">{err}</div>}
         <button type="submit" className="btn primary" disabled={config.unreadable || busy || !!retryAt || code.length !== config.digits} data-testid="lock-unlock-btn">
@@ -115,7 +115,7 @@ export function LockScreen({
         <button type="button" className="btn ghost small" disabled={busy} data-testid="forgot-pin" onClick={async () => {
           if (!confirm(tv11(userLanguage, 'reset_confirm'))) return;
           setBusy(true);
-          try { await onReset(); } catch { setErr('Reset failed. Check storage and retry.'); setBusy(false); }
+          try { await onReset(); } catch { setErr(tv11(userLanguage, 'reset_failed')); setBusy(false); }
         }}>{tv11(userLanguage, 'reset_pin')}</button>
       </form>
     </div>
@@ -132,7 +132,7 @@ export function PrivacyLockPanel({
   onLockNow: () => void;
 }) {
   const t = useT();
-  const storageError = () => setErr('Cannot update privacy lock. Check device storage.');
+  const storageError = () => setErr(tv11(userLanguage, 'lock_storage'));
   const update = (patch: Parameters<typeof updateAppLockOptions>[0]) => {
     try { onLockChange(updateAppLockOptions(patch)); setErr(null); } catch { storageError(); }
   };

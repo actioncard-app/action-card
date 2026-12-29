@@ -294,7 +294,8 @@ async function main() {
     const fallback = buildGoalReply({ ...base, reply: { ...base.reply, docLang: 'fr' } }, 'more_time', 'ar');
     ok('UI-only language falls back cleanly to English userText while keeping French docText',
       fallback.docLang === 'fr' && fallback.docText.includes('Objet') && fallback.userText.includes('Subject: Request for deadline extension'));
-    ok('replyGoalLabel falls back cleanly for extra UI language', replyGoalLabel('installments', 'tr') === 'Pay in installments');
+    ok('replyGoalLabel localizes extra UI languages', replyGoalLabel('installments', 'tr') === 'Taksitle öde');
+    ok('replyGoalLabel falls back for unknown languages', replyGoalLabel('installments', 'xx') === 'Pay in installments');
     ok('followUpDateIso adds 7 and 14 days accurately',
       followUpDateIso(7, new Date(2026, 11, 18)) === '2026-12-25' &&
       followUpDateIso(14, new Date(2026, 11, 18)) === '2027-01-01');
@@ -352,8 +353,8 @@ async function main() {
     const waiting = makeCard('wait', '2030-01-01', { status: 'waiting', followUpIso: '2024-02-29' });
     const now = new Date(2025, 1, 1);
     ok('Waiting follow-up surfaces without inflating needs action', groupCards([waiting], now).overdue.length === 1 && dashboardGroups([waiting], now).overdueCount === 0);
-    ok('Lapsed user retains saved drafts and history', canReadReply(prev, true, true) && canReadReply({ ...prev, reply: { ...prev.reply, edited: true } }, true, false));
-    ok('New Free scan still gates templates', !canReadReply(manual.card, true, false));
+    ok('Lapsed user retains saved drafts and history', canReadReply(prev, true) && canReadReply({ ...prev, reply: { ...prev.reply, edited: true } }, true));
+    ok('New Free scan still gates templates', !canReadReply(manual.card, true));
     const changed = regenerateActions({ ...prev, docLanguage: { ...prev.docLanguage, value: 'fr' }, amount: { ...prev.amount, value: { amount: 55, currency: 'EUR' } } });
     ok('Goal, amount and language stay synchronized', changed.reply.docLang === 'fr' && changed.reply.docText.includes('55') && changed.reply.docText.includes('Objet') && !changed.reply.edited);
     const uncertain = { ...prev, amount: { ...prev.amount, edited: false, confidence: 'low' as const } };

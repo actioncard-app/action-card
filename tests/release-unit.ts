@@ -1,3 +1,8 @@
+import { entitlementExpiry, offersFreeTrial, PRO_PRODUCT_ID } from '../src/lib/pro';
+import { canReadReply } from '../src/lib/saved';
+import { UI_LANGS } from '../src/lib/types';
+import { tv11 } from '../src/lib/v11-copy';
+import { cardToPdf, cardsToPdf, needsUnicode } from '../src/lib/pdf';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { Capacitor } from '@capacitor/core';
@@ -236,6 +241,68 @@ const pdf = extractPages([digital], 'en', 'en');
 assert.equal(pdf.deadline.value, '2028-02-01');
 assert.equal(addPage(pdf, extra, 'en').deadline.value, '2028-02-01');
 const letter = scan('Date: 01/03/2027\nRespond within 14 days of receipt.');
+const nowMs = Date.UTC(2027, 0, 1);
+const activePro = { productIdentifier: PRO_PRODUCT_ID, expirationDate: new Date(nowMs + 1000).toISOString() };
+assert.equal(entitlementExpiry([activePro], nowMs), nowMs + 1000);
+assert.equal(entitlementExpiry([activePro], nowMs + 1000), 0);
+assert.equal(entitlementExpiry([{ ...activePro, revocationDate: new Date(nowMs).toISOString() }], nowMs), 0);
+assert.equal(entitlementExpiry([], nowMs), 0);
+for (const introEligibility of [undefined, 0, 1, 2]) {
+  assert.equal(offersFreeTrial({ introductoryPrice: { price: 0 }, introEligibility }), introEligibility === 2);
+}
+assert.equal(offersFreeTrial({ introductoryPrice: { price: 1 }, introEligibility: 2 }), false);
+
+const savedFree = JSON.parse(JSON.stringify(letter)) as typeof letter;
+assert.ok(savedFree.reply.docText);
+assert.equal(canReadReply(savedFree, true), false);
+assert.equal(canReadReply(savedFree, false), true);
+assert.equal(canReadReply({ ...savedFree, reply: { ...savedFree.reply, edited: true } }, true), true);
+
+assert.equal(UI_LANGS.length, 18);
+for (const lang of UI_LANGS) {
+  for (const key of ['reset_pin', 'reset_confirm', 'clear_all', 'replace_reply', 'reset_failed', 'clear_failed'] as const) {
+    const label = tv11(lang, key);
+    assert.ok(label.trim(), lang + ' ' + key);
+    if (lang !== 'en') assert.notEqual(label, tv11('en', key), lang + ' ' + key);
+  }
+  assert.ok(tv11(lang, 'lock_screen_sub', { n: 6 }).includes('6'));
+  assert.equal(tv11(lang, 'rem_set_for', { n: 2, when: 'DATE' }).includes('DATE'), true);
+}
+
+const multilingual = ['مرحبا بالعالم', '中文信件', 'Україна', 'Łódź', 'हिन्दी', 'اردو', 'İstanbul', 'Việt Nam'];
+assert.equal(needsUnicode('“Résumé” – € 25,00…'), false);
+assert.ok(multilingual.every(needsUnicode));
+const sampleCard = { ...letter, ocrText: ['Vector text', ...multilingual].join('\n') };
+const headless = cardToPdf(sampleCard).output();
+assert.ok(headless.includes('Vector text'));
+for (const line of multilingual) {
+  const char = Array.from(line).find(needsUnicode)!;
+  assert.ok(headless.includes('U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')));
+}
+
+// Exercise browser drawing and actual jsPDF PNG embedding without a native canvas dependency.
+const drawn: [string, string][] = [];
+const canvas = {
+  toDataURL: () => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  getContext: () => ({
+    canvas, direction: '', clearRect() {},
+    measureText: (line: string) => ({ width: line.length * 16 }),
+    fillText(line: string) { drawn.push([line, this.direction]); },
+  }),
+};
+Object.assign(globalThis, { document: { createElement: () => canvas } });
+const rendered = cardToPdf(sampleCard).output();
+assert.match(rendered, /\/Subtype \/Image/);
+assert.ok(rendered.includes('Vector text'));
+for (const line of multilingual) assert.ok(drawn.some(([text]) => text === line), line);
+assert.ok(drawn.some(([text, dir]) => text === multilingual[0] && dir === 'rtl'));
+drawn.length = 0;
+cardsToPdf([], 'en', new Date(), [{
+  id: 'test', createdAt: nowMs, category: 'passport', title: '护照', documentNumber: 'Б123',
+  notes: 'موعد', expiryDate: '2028-01-01', actByDate: '2027-12-01', status: 'active', reminderDays: [],
+}]).output();
+assert.deepEqual(drawn.map(([line]) => line), ['护照', 'Б123', 'موعد']);
+Reflect.deleteProperty(globalThis, 'document');
 assert.equal(letter.deadline.value, '2027-03-15');
 const received = addPage(applyReceived(letter, '2027-03-05', 'FR'), extra, 'en');
 assert.equal(received.deadline.value, '2027-03-19');

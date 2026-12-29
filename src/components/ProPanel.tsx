@@ -6,8 +6,8 @@ import type { Settings } from '../lib/settings';
 import { buyPro, PLANS, type Plan, type ProProduct, MANAGE_SUBS_URL, TERMS_URL, PRO_ENABLED, proProduct, proPurchasable, restorePro, REMINDER_PRESETS, THEMES, type Theme } from '../lib/pro';
 import { IconStar, IconCheck } from './Icons';
 
-export interface ProState { owned: boolean; setOwned: (b: boolean) => void; reminderDays: readonly number[] }
-export const ProCtx = createContext<ProState>({ owned: false, setOwned: () => {}, reminderDays: REMINDER_PRESETS[0] });
+export interface ProState { owned: boolean; syncPro: () => void; reminderDays: readonly number[] }
+export const ProCtx = createContext<ProState>({ owned: false, syncPro: () => {}, reminderDays: REMINDER_PRESETS[0] });
 export const usePro = () => useContext(ProCtx);
 
 /** Effective reminder schedule: own schedule only while Pro is owned. */
@@ -22,7 +22,7 @@ export function Paywall({ onClose, notice }: { onClose: () => void; notice?: 'sc
 function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'scans' }) {
   const t = useT();
   const ul = useLang();
-  const { owned, setOwned } = usePro();
+  const { owned, syncPro } = usePro();
   const [plan, setPlan] = useState<Plan>('year');
   const [info, setInfo] = useState<Record<Plan, ProProduct>>({ year: { price: null, trial: false }, month: { price: null, trial: false } });
   const { price, trial } = info[plan];
@@ -37,7 +37,8 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
     setBusy(true); setMsg(null);
     const r = await buyPro(plan);
     setBusy(false);
-    if (r === 'purchased') { setOwned(true); setMsg(t('pro_active')); } else setMsg(r === 'cancelled' ? t('pro_cancelled') : t('pro_unavailable'));
+    syncPro();
+    if (r !== 'purchased') setMsg(t(r === 'cancelled' ? 'pro_cancelled' : 'pro_unavailable'));
   };
   const restore = useRestore(setBusy, setMsg);
   return (
@@ -70,9 +71,12 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
           <button className="btn primary block" onClick={buy} disabled={busy} data-testid="pro-buy" data-trial={trial ? '1' : '0'}>{trial ? t('pro_start_trial') : price ? `${t('pro_subscribe')} · ${t(yr ? 'pro_price_year' : 'pro_price_month', { price })}` : t('pro_subscribe')}</button>
         ) : <p className="small muted" data-testid="pro-web">{t('pro_web')}</p>}
         {can && <button className="btn ghost block" onClick={restore} disabled={busy} data-testid="pro-restore">{t('pro_restore_all')}</button>}
-        {msg && !owned && <p className="small" role="status" data-testid="pro-msg">{msg}</p>}
-        {trial && !owned && <p className="small muted" data-testid="pro-trial-terms">{t(yr ? 'pro_trial_terms_year' : 'pro_trial_terms', { price: price ?? t(yr ? 'pro_price_store_year' : 'pro_price_store') })}</p>}
-        <p className="small muted" data-testid="pro-renew">{t(yr ? 'pro_renew_terms_year' : 'pro_renew_terms')}</p>
+        {msg && <p className="small" role="status" data-testid="pro-msg">{msg}</p>}
+        <p className="small muted" data-testid="pro-renew">
+          {trial && !owned
+            ? <span data-testid="pro-trial-terms">{t(yr ? 'pro_trial_terms_year' : 'pro_trial_terms', { price: price ?? t(yr ? 'pro_price_store_year' : 'pro_price_store') })}</span>
+            : t(yr ? 'pro_renew_terms_year' : 'pro_renew_terms')}
+        </p>
         <p className="small muted pw-free" data-testid="core-free-note">{t('core_free_note', { m: FREE_SCANS })}</p>
         <p className="small muted" data-testid="pro-manage-how">{t('pro_manage_how')}</p>
         <p className="small muted" data-testid="pro-privacy">{t('pro_privacy')}</p>
@@ -86,12 +90,13 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
 /** Restore purchases (App Store sync, then entitlements): shared by the paywall and Settings. */
 function useRestore(setBusy: (b: boolean) => void, setMsg: (m: string | null) => void) {
   const t = useT();
-  const { setOwned } = usePro();
+  const { syncPro } = usePro();
   return async () => {
     setBusy(true); setMsg(null);
     const r = await restorePro();
     setBusy(false);
-    if (r === true) { setOwned(true); setMsg(t('pro_active')); } else setMsg(r === 'unavailable' ? t('pro_unavailable') : t('pro_restored_none_sub'));
+    syncPro();
+    if (r !== true) setMsg(t(r === 'unavailable' ? 'pro_unavailable' : 'pro_restored_none_sub'));
   };
 }
 

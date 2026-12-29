@@ -14,8 +14,8 @@ export const isCardDone = (card: Pick<ActionCard, 'status'>): boolean => {
   return st === 'paid' || st === 'resolved';
 };
 
-export function canReadReply(card: ActionCard, limited: boolean, saved: boolean) {
-  return !limited || !!(card.reply.edited || card.replyGoal || card.repliedAt || card.followUpIso || (saved && card.reply.docText));
+export function canReadReply(card: ActionCard, limited: boolean) {
+  return !limited || !!(card.reply.edited || card.replyGoal || card.repliedAt || card.followUpIso);
 }
 
 export const actionDate = (card: ActionCard) =>

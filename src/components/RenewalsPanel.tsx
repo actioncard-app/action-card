@@ -40,7 +40,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
   const [msg, setMsg] = useState<string | null>(null);
   const [confirmDel, setConfirmDel] = useState<string | null>(null);
 
-  const storageError = () => setMsg('Could not read or save renewals. Check device storage and retry.');
+  const storageError = () => setMsg(tv11(userLanguage, 'storage_error'));
   useEffect(() => {
     try { setItems(loadRenewals()); } catch { storageError(); }
   }, []);
@@ -153,7 +153,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
     try {
       if (item.status === 'renewed' || !stages.length) {
         await cancelRenewalReminders(item.id);
-        if (item.status === 'active') setMsg('Saved without notifications.');
+        if (item.status === 'active') setMsg(tv11(userLanguage, 'saved_silent'));
       } else {
         const count = await scheduleRenewalReminders(item.id, renewalTargetIso(item), stages, item.title,
           () => tv11(userLanguage, 'renewal_actby') + ' ' + formatDateShort(item.actByDate, userLanguage));
@@ -172,14 +172,14 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
   const delItem = async (id: string) => {
     try { setItems(removeRenewal(id)); } catch { return storageError(); }
     setConfirmDel(null);
-    await cancelRenewalReminders(id).catch(() => setMsg('Could not cancel notifications.'));
+    await cancelRenewalReminders(id).catch(() => setMsg(tv11(userLanguage, 'cancel_failed')));
   };
 
   const exportIcs = async (item: RenewalItem) => {
     const ics = buildRenewalIcs({ ...item, reminderDays: allowedStages(item.reminderDays, limited) });
     const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
     try { await deliverFile(blob, `LetterScan-${item.category}-${item.expiryDate}.ics`); }
-    catch { setMsg('Calendar export failed.'); }
+    catch { setMsg(tv11(userLanguage, 'calendar_failed')); }
   };
 
   const grouped = groupRenewals(items);

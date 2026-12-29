@@ -113,7 +113,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     void workflow({ ...card, status });
   };
   const pickGoal = (goal: ReplyGoal) => {
-    if (card.reply.edited && !confirm('Replace your edited reply with a new draft?')) return;
+    if (card.reply.edited && !confirm(tv11(ul, 'replace_reply'))) return;
     void workflow({ ...card, replyGoal: goal, reply: buildGoalReply({ ...card, reply: { ...card.reply, docLang: card.docLanguage.value ?? L } }, goal, L) });
   };
   const markReplied = async () => {
@@ -138,7 +138,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       if (res.status === 'failed') return showRemind(tv11(ul, 'rem_failed'));
       if (res.status === 'set' || res.status === 'deferred') {
         await workflow({ ...card, deadlineReminder: { iso, days } });
-        if (res.status === 'deferred') return showRemind('Reminder queued until a notification slot is available.');
+        if (res.status === 'deferred') return showRemind(tv11(ul, 'rem_deferred'));
         const when = new Date(res.at[0]).toLocaleString(ul, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         return showRemind(tv11(ul, 'rem_set_for', { n: res.count, when }));
       }
@@ -162,11 +162,11 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     const share = isNative() ? nativeShareText : shareText;
     const title = DOC_TYPE_LABEL[type][L];
     const result = await share(title, summaryText(card, title, i => formatDate(i, L), (a, c) => formatMoney(a, c, L), t));
-    if (result === 'failed' && isNative()) setSaveError('Could not share this letter.');
+    if (result === 'failed' && isNative()) setSaveError(tv11(ul, 'share_failed'));
     if (result === 'copied') { setCopied('share'); setTimeout(() => setCopied(null), 1500); }
   };
   const copy = async (k: string, text: string) => {
-    if (!await copyText(text)) { setSaveError('Could not copy. Select the reply text to copy it manually.'); return; }
+    if (!await copyText(text)) { setSaveError(t('copy_failed') + '. ' + tv11(ul, 'copy_manual')); return; }
     setCopied(k);
     setTimeout(() => setCopied(null), 1500);
   };
@@ -347,7 +347,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       )}
 
 
-      {canReadReply(card, limited, saved || !!current.existing) && <section className="reply" data-testid="reply">
+      {canReadReply(card, limited) && <section className="reply" data-testid="reply">
         <div className="field-label">{t('draft_reply', { lang: LANG_NAMES[card.reply.docLang] })}</div>
         {!limited && <div className="reply-goals" data-testid="reply-goals">
           <span className="small muted">{tv11(ul, 'reply_goal_label')}:</span>

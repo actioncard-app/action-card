@@ -37,7 +37,7 @@ ok('save: 1 saved -> 2nd blocked in Core', !canSaveAnother(false, 1, true));
 ok('save: Pro -> unlimited', canSaveAnother(true, 50, true));
 ok('save: Pro off in build -> unlimited', canSaveAnother(false, 50, false));
 ok('trial: free intro offer + eligible -> trial', offersFreeTrial({ introductoryPrice: { price: 0 }, introEligibility: 2 }));
-ok('trial: eligibility unknown -> trial shown', offersFreeTrial({ introductoryPrice: { price: 0 } }));
+ok('trial: eligibility unknown -> no trial', !offersFreeTrial({ introductoryPrice: { price: 0 } }));
 ok('trial: ineligible (used before) -> no trial', !offersFreeTrial({ introductoryPrice: { price: 0 }, introEligibility: 1 }));
 ok('trial: no intro offer -> no trial', !offersFreeTrial({ introductoryPrice: null }) && !offersFreeTrial(null));
 ok('trial: paid intro price is not a free trial', !offersFreeTrial({ introductoryPrice: { price: 0.99 } }));

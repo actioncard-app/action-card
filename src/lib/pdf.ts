@@ -15,6 +15,66 @@ import { calcText } from './extract/relative';
 import { DIR_KEY, moneyDirection, needsChecking } from './trust';
 import { stepsFor } from './steps';
 
+// Helvetica's WinAnsi repertoire, including the CP1252 punctuation mapped by jsPDF.
+export const needsUnicode = (s: string) => /[^\t\r\n -~\u00a0-\u00ff€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]/u.test(s);
+
+function canvasContext() {
+  if (typeof document === 'undefined') return null;
+  try { return document.createElement('canvas').getContext('2d'); } catch { return null; }
+}
+
+// Measure shaped runs, breaking long words and unspaced CJK only at grapheme boundaries.
+function* wrapUnicode(s: string, ctx: CanvasRenderingContext2D, width: number) {
+  let line = '';
+  for (const word of s.split(/(\s+)/u)) {
+    if (ctx.measureText(line + word).width <= width) { line += word; continue; }
+    if (line) { yield line; line = ''; }
+    if (ctx.measureText(word).width <= width) { line = word; continue; }
+    const parts = typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(word), part => part.segment)
+      : Array.from(word);
+    for (const part of parts) {
+      if (line && ctx.measureText(line + part).width > width) { yield line; line = ''; }
+      line += part;
+    }
+  }
+  if (line) yield line;
+}
+
+function writeLines(doc: jsPDF, value: string, x: number, width: number, nextBaseline: () => number) {
+  const size = doc.getFontSize();
+  const scale = 4; // 288 dpi
+  const pixelsPerMm = scale * 72 / 25.4;
+  let ctx: CanvasRenderingContext2D | null | undefined;
+  for (const paragraph of value.split(/\r\n?|\n/)) {
+    const unicode = needsUnicode(paragraph);
+    if (unicode) ctx ??= canvasContext();
+    if (!unicode || !ctx?.measureText) {
+      // Headless environments without canvas: preserve unsupported code points as readable escapes.
+      const safe = unicode ? Array.from(paragraph, c => needsUnicode(c)
+        ? 'U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') : c).join('') : paragraph;
+      for (const line of doc.splitTextToSize(safe, width)) doc.text(line, x, nextBaseline());
+      continue;
+    }
+    const em = size * scale;
+    ctx.canvas.width = Math.ceil(width * pixelsPerMm);
+    ctx.canvas.height = Math.ceil(em * 1.7);
+    ctx.font = doc.getFont().fontStyle + ' ' + em + 'px system-ui, sans-serif';
+    ctx.fillStyle = doc.getTextColor();
+    const firstLetter = paragraph.match(/\p{L}/u)?.[0] ?? '';
+    const rtl = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/u.test(firstLetter);
+    ctx.direction = rtl ? 'rtl' : 'ltr';
+    ctx.textAlign = 'start';
+    for (const line of wrapUnicode(paragraph, ctx, ctx.canvas.width - 8)) {
+      const y = nextBaseline();
+      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+      ctx.fillText(line, rtl ? ctx.canvas.width - 4 : 4, em * 1.2);
+      doc.addImage(ctx.canvas.toDataURL('image/png'), 'PNG', x, y - em * 1.2 / pixelsPerMm,
+        width, ctx.canvas.height / pixelsPerMm, undefined, 'FAST');
+    }
+  }
+}
+
 /** Build a PDF of the card incl. source snippets, confidence and the disclaimer. Labels follow the interface
  *  language `ul`; card contents keep the card's own language. */
 export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en', photos: string[] = [], into?: jsPDF): jsPDF {
@@ -27,15 +87,18 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   const ensure = (h: number) => { if (y + h > 282) { doc.addPage(); y = 18; } };
   const text = (s: string, size = 10, style: 'normal' | 'bold' | 'italic' = 'normal', color: [number, number, number] = [20, 20, 20]) => {
     doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(...color);
-    const lines = doc.splitTextToSize(s, CW) as string[];
-    for (const ln of lines) { ensure(size * 0.5); y += size * 0.36; doc.text(ln, M, y); y += size * 0.14; }
+    writeLines(doc, s, M, CW, () => {
+      ensure(size * 0.5);
+      y += size * 0.5;
+      return y - size * 0.14;
+    });
   };
   const head = (k: string) => text(k.toLocaleUpperCase(ul), 8, 'bold', [90, 90, 90]);
 
   doc.setFillColor(15, 76, 92); doc.rect(0, 0, W, 12, 'F');
   doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11);
   doc.text('LetterScan', M, 8);
-  doc.setFont('helvetica', 'normal'); doc.text(new Date(card.createdAt).toLocaleString(ul), W - M, 8, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.text(new Date(card.createdAt).toLocaleString(ul).replaceAll('\u202f', ' '), W - M, 8, { align: 'right' });
 
   // Disclaimer box at the top (card language, plus English if different)
   doc.setFillColor(255, 243, 205); doc.rect(M, y - 2, CW, L !== 'en' ? 12 : 8, 'F');
@@ -152,7 +215,7 @@ export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date()
   const W = 210, M = 16;
   doc.setFillColor(15, 76, 92); doc.rect(0, 0, W, 12, 'F');
   doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.text('LetterScan', M, 8);
-  doc.setFont('helvetica', 'normal'); doc.text(now.toLocaleString(ul), W - M, 8, { align: 'right' });
+  doc.setFont('helvetica', 'normal'); doc.text(now.toLocaleString(ul).replaceAll('\u202f', ' '), W - M, 8, { align: 'right' });
   let y = 26;
   doc.setTextColor(20, 20, 20); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(t('bundle_cover_title'), M, y); y += 8;
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(90, 90, 90); doc.text(t('bundle_cover_count', { n: sorted.length }), M, y); y += 10;
@@ -170,8 +233,12 @@ export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date()
     const type = DOC_TYPE_LABEL[c.docType.value ?? 'unknown'][L];
     doc.text(`${i + 1}. ${type}`.slice(0, 44), cols[0], y);
     doc.text(c.deadline.value ? formatDate(c.deadline.value, L) : t('not_found'), cols[1], y);
-    doc.text(c.amount.value ? formatAmount(c.amount.value, L) : '-', cols[2], y);
-    y += 7;
+    const amount = c.amount.value ? formatAmount(c.amount.value, L) : '-';
+    writeLines(doc, amount, cols[2], W - M - cols[2], () => {
+      if (y > 280) { doc.addPage(); y = 20; }
+      y += 7;
+      return y - 7;
+    });
   });
   if (renewals.length) {
     doc.addPage();
@@ -183,11 +250,11 @@ export function cardsToPdf(cards: SavedCard[], ul: Lang = 'en', now = new Date()
       const lines = [r.title, renewalCategoryLabel(r.category, ul), r.issuer, r.documentNumber,
         tv11(ul, 'renewal_actby') + ' ' + r.actByDate, tv11(ul, 'renewal_expiry') + ' ' + r.expiryDate,
         r.status, r.notes].filter(Boolean).join('\n');
-      for (const line of doc.splitTextToSize(lines, W - 2 * M)) {
+      writeLines(doc, lines, M, W - 2 * M, () => {
         if (y > 280) { doc.addPage(); y = 20; }
-        doc.text(line, M, y);
         y += 6;
-      }
+        return y - 6;
+      });
       y += 5;
     }
   }

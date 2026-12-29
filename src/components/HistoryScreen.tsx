@@ -46,7 +46,7 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
   const installed = isInstalled() || isNative(); // the iOS app's storage is not evicted like a browser tab's
   const [storageError, setStorageError] = useState('');
   const refresh = () => listCards().then(items => { setCards(items); setStorageError(''); })
-    .catch(() => setStorageError('Could not load saved letters. Check local storage.'));
+    .catch(() => setStorageError(tv11(userLanguage, 'storage_error')));
   useEffect(() => { refresh(); }, []);
 
   const openManualForm = () => {
@@ -66,8 +66,8 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
       return;
     }
     const amt = parseManualAmount(mAmount);
-    if (mAmount.trim() && !amt) return setManualError('Enter a positive amount, such as 1,234.56 or 1.234,56.');
-    if (amt && (!/^[A-Z]{3}$/.test(mCurrency) || (Intl.supportedValuesOf && !Intl.supportedValuesOf('currency').includes(mCurrency)))) return setManualError('Enter a three-letter currency code.');
+    if (mAmount.trim() && !amt) return setManualError(tv11(userLanguage, 'amount_invalid'));
+    if (amt && (!/^[A-Z]{3}$/.test(mCurrency) || (Intl.supportedValuesOf && !Intl.supportedValuesOf('currency').includes(mCurrency)))) return setManualError(tv11(userLanguage, 'currency_invalid'));
     setManualError('');
     const item = createManualSavedCard({
       title: mTitle,
@@ -81,7 +81,7 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
       notes: mNotes,
       userLanguage,
     });
-    try { await saveCard(item); } catch { setManualError('Could not save this card. Check storage.'); return; }
+    try { await saveCard(item); } catch { setManualError(tv11(userLanguage, 'storage_error')); return; }
     setMTitle(''); setMSender(''); setMDeadline(''); setMAmount(''); setMRef(''); setMNotes(''); setMStatus('action_required');
     setShowManual(false);
     refresh();
@@ -89,10 +89,10 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
 
   const handleDelete = async (id: string) => {
     try { await deleteCard(id); }
-    catch { setStorageError('Could not delete this letter. Check local storage.'); return; }
+    catch { setStorageError(tv11(userLanguage, 'storage_error')); return; }
     onDeleted(id);
     setCards(items => items?.filter(item => item.id !== id) ?? null);
-    await cancelCardReminders(id).catch(() => alert('Could not cancel reminders.'));
+    await cancelCardReminders(id).catch(() => alert(tv11(userLanguage, 'cancel_failed')));
     setConfirm(null);
     refresh();
   };
@@ -100,7 +100,7 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
   if (storageError) return <div className="history screen">
     <h2>{t('saved_cards')}</h2>
     <p role="alert">{storageError}</p>
-    <button className="btn secondary" onClick={refresh}>Retry</button>
+    <button className="btn secondary" onClick={refresh}>{tv11(userLanguage, 'retry')}</button>
   </div>;
   if (!cards) return <div className="history screen"><h2>{t('saved_cards')}</h2><div className="sk sk-block" aria-label={t('loading')} /></div>;
 

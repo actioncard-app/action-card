@@ -29,10 +29,9 @@ export const MANAGE_SUBS_URL = 'https://apps.apple.com/account/subscriptions';
 const CACHE = 'actioncard.pro.v1';
 const MOCK = 'actioncard.pro.mock'; // test hook, honoured on the web build only (never in the iOS app)
 
-export type ProStatus = 'owned' | 'not_owned';
 export type BuyResult = 'purchased' | 'cancelled' | 'unavailable';
 /** price: StoreKit's localised price string. trial: the 7-day free trial is offered to this Apple ID (StoreKit's
- *  introductory offer is a free trial and the account is not known to be ineligible). */
+ *  introductory offer is a free trial and the account is confirmed eligible). */
 export interface ProProduct { price: string | null; trial: boolean }
 
 interface Mock { price?: string; yearPrice?: string; trial?: boolean; result?: BuyResult; restore?: boolean }
@@ -44,12 +43,30 @@ const mock = (): Mock | null => {
 /** Pro can be bought here: the iOS app (or the web test mock). On the web the paywall only explains where to get it. */
 export const proPurchasable = () => PRO_ENABLED && (isNative() || !!mock());
 
-/** Last known entitlement (cached so the UI does not flicker; refreshed from StoreKit on start in the iOS app). */
-export function proOwnedCached(): boolean {
-  if (!PRO_ENABLED) return false;
-  try { return localStorage.getItem(CACHE) === 'owned'; } catch { return false; }
+// The legacy "owned" marker has no expiry and is valid only for the web test mock.
+let liveExpiry: number | undefined;
+let revision = 0;
+let applied = 0;
+export function proExpiry(): number {
+  if (!PRO_ENABLED) return 0;
+  if (liveExpiry !== undefined) return liveExpiry;
+  try {
+    const value = localStorage.getItem(CACHE);
+    if (mock()) return value === 'owned' ? Infinity : 0;
+    const expiry = Number(value);
+    return isNative() && Number.isFinite(expiry) ? expiry : 0;
+  } catch { return 0; }
 }
-function setCache(s: ProStatus) { try { localStorage.setItem(CACHE, s); } catch { /* private mode */ } }
+export const proOwnedCached = () => proExpiry() > Date.now();
+
+function setExpiry(expiry: number, request = ++revision) {
+  // Ignore late results only when a newer purchase or successful query has already won.
+  if (request < applied) return proOwnedCached();
+  applied = request;
+  liveExpiry = expiry;
+  try { localStorage.setItem(CACHE, expiry === Infinity ? 'owned' : String(expiry)); } catch { /* memory only */ }
+  return proOwnedCached();
+}
 
 async function plugin() {
   const m = await import('@capgo/native-purchases');
@@ -58,25 +75,42 @@ async function plugin() {
 
 export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string }
 /** Pro is on only for a current, non-expired, non-revoked LetterScan Pro subscription. */
-export function isProEntitled(purchases: readonly EntitlementLike[], now = Date.now()): boolean {
-  return purchases.some((p) => PRO_IDS.includes(p.productIdentifier ?? '') && !p.revocationDate
-    && p.isActive !== false && p.subscriptionState !== 'expired' && p.subscriptionState !== 'revoked'
-    && !!p.expirationDate && Date.parse(p.expirationDate) > now);
+export function entitlementExpiry(purchases: readonly EntitlementLike[], now = Date.now()): number {
+  let expiry = 0;
+  for (const p of purchases) {
+    if (!PRO_IDS.includes(p.productIdentifier ?? '') || p.revocationDate || p.isActive === false
+      || p.subscriptionState === 'expired' || p.subscriptionState === 'revoked') continue;
+    const end = Date.parse(p.expirationDate ?? '');
+    if (end > now) expiry = Math.max(expiry, end);
+  }
+  return expiry;
 }
 
-/** Ask StoreKit for current entitlements (verified transactions, on-device). Falls back to the cache when offline. */
+export const isProEntitled = (purchases: readonly EntitlementLike[], now = Date.now()) =>
+  entitlementExpiry(purchases, now) > now;
+
+async function queryEntitlements() {
+  const started = ++revision;
+  const { NP, SUBS } = await plugin();
+  const { purchases } = await NP.getPurchases({ productType: SUBS, onlyCurrentEntitlements: true });
+  return setExpiry(entitlementExpiry(purchases), started);
+}
+
+export async function listenForProChanges(sync: () => void) {
+  const { NP } = await plugin();
+  return NP.addListener('transactionUpdated', tx => {
+    if (!PRO_IDS.includes(tx.productIdentifier)) return;
+    if (tx.revocationDate || tx.subscriptionState === 'revoked') {
+      setExpiry(0);
+      sync();
+    }
+    void refreshPro().then(sync);
+  });
+}
+
 export async function refreshPro(): Promise<boolean> {
-  if (!PRO_ENABLED) return false;
-  const mk = mock();
-  if (mk) return proOwnedCached();
-  if (!isNative()) { return false; }
-  try {
-    const { NP, SUBS } = await plugin();
-    const { purchases } = await NP.getPurchases({ productType: SUBS, onlyCurrentEntitlements: true });
-    const owned = isProEntitled(purchases);
-    setCache(owned ? 'owned' : 'not_owned');
-    return owned;
-  } catch { return proOwnedCached(); }
+  if (!PRO_ENABLED || !isNative()) return proOwnedCached();
+  try { return await queryEntitlements(); } catch { return proOwnedCached(); }
 }
 
 /** Localised price from the App Store (never hard-coded: Apple sets it per storefront from Ben's price choice). */
@@ -92,14 +126,14 @@ export async function proProduct(plan: Plan = 'month'): Promise<ProProduct> {
 }
 
 export interface IntroLike { introductoryPrice?: { price?: number } | null; introEligibility?: number }
-/** StoreKit says the product has a free-trial introductory offer (price 0) and the user is not ineligible (1). */
+/** StoreKit says the product has a free-trial introductory offer (price 0) and the user is confirmed eligible (2). */
 export const offersFreeTrial = (p: IntroLike | null | undefined): boolean =>
-  !!p?.introductoryPrice && p.introductoryPrice.price === 0 && p.introEligibility !== 1;
+  !!p?.introductoryPrice && p.introductoryPrice.price === 0 && p.introEligibility === 2;
 
 export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
   if (!PRO_ENABLED) return 'unavailable';
   const mk = mock();
-  if (mk) { const r = mk.result ?? 'purchased'; if (r === 'purchased') setCache('owned'); return r; }
+  if (mk) { const r = mk.result ?? 'purchased'; if (r === 'purchased') setExpiry(Infinity); return r; }
   if (!isNative()) return 'unavailable';
   try {
     const { NP, SUBS } = await plugin();
@@ -108,8 +142,8 @@ export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
     const tx = await NP.purchaseProduct({ productIdentifier: PLAN_PRODUCT[plan], productType: SUBS, quantity: 1 });
     if (tx?.transactionId) {
       // the new transaction itself, or StoreKit's refreshed entitlements, must show an active subscription
-      const ok = isProEntitled([tx]) || (await refreshPro());
-      if (ok) setCache('owned');
+      const expiry = entitlementExpiry([tx]);
+      const ok = expiry ? setExpiry(expiry) : await queryEntitlements();
       return ok ? 'purchased' : 'unavailable';
     }
     return 'cancelled';
@@ -123,12 +157,12 @@ export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
 export async function restorePro(): Promise<boolean | 'unavailable'> {
   if (!PRO_ENABLED) return 'unavailable';
   const mk = mock();
-  if (mk) { if (mk.restore) setCache('owned'); return !!mk.restore; }
+  if (mk) return setExpiry(mk.restore ? Infinity : 0);
   if (!isNative()) return 'unavailable';
   try {
     const { NP } = await plugin();
     await NP.restorePurchases();
-    return await refreshPro();
+    return await queryEntitlements();
   } catch { return 'unavailable'; }
 }
 

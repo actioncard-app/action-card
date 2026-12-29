@@ -1,14 +1,15 @@
 // Guided Reply Builder (v1.1): offline reviewed templates for 5 practical reply goals in all 6 rule languages
-// (en, de, fr, es, it, pt), with clean English fallback for UI-only languages via cardLang().
-import type { ActionCard, Lang, ReplyGoal } from './types';
+// (en, de, fr, es, it, pt), with goal labels in every UI language.
+import type { ActionCard, Lang, ReplyGoal, UiLangCode } from './types';
 import { cardLang } from './types';
+import { uiLanguage } from './v11-copy';
 import { formatAmount, formatDate } from './templates';
 import { regenerateActions, statedAmount } from './extract';
 import { shiftIsoDate } from './renewals';
 
 export interface ReplyGoalOption {
   id: ReplyGoal;
-  labels: Record<Lang, string>;
+  labels: Record<UiLangCode, string>;
 }
 
 export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
@@ -21,6 +22,7 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Respuesta estándar',
       it: 'Risposta standard',
       pt: 'Resposta padrão',
+      tr: 'Standart yanıt', ar: 'رد عادي', pl: 'Odpowiedź standardowa', ru: 'Стандартный ответ', uk: 'Стандартна відповідь', fa: 'پاسخ استاندارد', ro: 'Răspuns standard', vi: 'Trả lời mẫu', zh: '标准回复', tl: 'Karaniwang sagot', hi: 'सामान्य जवाब', ur: 'عام جواب',
     },
   },
   {
@@ -32,6 +34,7 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Pedir más plazo',
       it: 'Chiedere più tempo',
       pt: 'Pedir mais prazo',
+      tr: 'Ek süre iste', ar: 'طلب مهلة إضافية', pl: 'Poproś o więcej czasu', ru: 'Попросить отсрочку', uk: 'Попросити більше часу', fa: 'درخواست مهلت بیشتر', ro: 'Cere mai mult timp', vi: 'Xin thêm thời gian', zh: '申请延期', tl: 'Humingi ng dagdag na oras', hi: 'और समय माँगें', ur: 'مزید وقت مانگیں',
     },
   },
   {
@@ -43,6 +46,7 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Impugnar / revisar',
       it: 'Contestare / chiarire',
       pt: 'Contestar / verificar',
+      tr: 'İtiraz et / sor', ar: 'اعتراض / استفسار', pl: 'Zakwestionuj / zapytaj', ru: 'Оспорить / уточнить', uk: 'Оскаржити / уточнити', fa: 'اعتراض / پرسش', ro: 'Contestă / întreabă', vi: 'Khiếu nại / hỏi', zh: '提出异议或询问', tl: 'Tutulan / magtanong', hi: 'आपत्ति / सवाल', ur: 'اعتراض / سوال',
     },
   },
   {
@@ -54,6 +58,7 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Pago a plazos',
       it: 'Pagamento a rate',
       pt: 'Pagamento em prestações',
+      tr: 'Taksitle öde', ar: 'الدفع بالتقسيط', pl: 'Zapłać w ratach', ru: 'Платить частями', uk: 'Сплатити частинами', fa: 'پرداخت قسطی', ro: 'Plată în rate', vi: 'Trả góp', zh: '分期付款', tl: 'Magbayad nang hulugan', hi: 'किस्तों में भुगतान', ur: 'قسطوں میں ادائیگی',
     },
   },
   {
@@ -65,6 +70,7 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Ya pagado',
       it: 'Già pagato',
       pt: 'Já pago',
+      tr: 'Zaten ödendi', ar: 'تم الدفع مسبقًا', pl: 'Już zapłacono', ru: 'Уже оплачено', uk: 'Уже сплачено', fa: 'قبلاً پرداخت شده', ro: 'Deja plătit', vi: 'Đã trả tiền', zh: '已付款', tl: 'Bayad na', hi: 'पहले ही भुगतान किया', ur: 'پہلے ہی ادا کر دیا',
     },
   },
   {
@@ -76,12 +82,13 @@ export const REPLY_GOAL_OPTIONS: readonly ReplyGoalOption[] = [
       es: 'Reembolso / aclaración',
       it: 'Rimborso / chiarimento',
       pt: 'Reembolso / esclarecimento',
+      tr: 'İade / açıklama', ar: 'استرداد / توضيح', pl: 'Zwrot / wyjaśnienie', ru: 'Возврат / уточнение', uk: 'Повернення / уточнення', fa: 'بازپرداخت / توضیح', ro: 'Rambursare / clarificare', vi: 'Hoàn tiền / làm rõ', zh: '退款或澄清', tl: 'Refund / paglilinaw', hi: 'धनवापसी / स्पष्टीकरण', ur: 'رقم کی واپسی / وضاحت',
     },
   },
 ];
 
 export function replyGoalLabel(goal: ReplyGoal, uiLang: string): string {
-  const L = cardLang(uiLang);
+  const L = uiLanguage(uiLang);
   const opt = REPLY_GOAL_OPTIONS.find((o) => o.id === goal);
   return opt ? opt.labels[L] : REPLY_GOAL_OPTIONS[0].labels[L];
 }

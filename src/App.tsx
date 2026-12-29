@@ -25,7 +25,8 @@ import SettingsScreen from './components/SettingsScreen';
 import { LockScreen } from './components/LockScreen';
 import { resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
 import { Paywall, ProCtx, reminderDaysFor, SaveLimitDialog } from './components/ProPanel';
-import { proOwnedCached, refreshPro } from './lib/pro';
+import { tv11 } from './lib/v11-copy';
+import { PRO_ENABLED, listenForProChanges, proExpiry, refreshPro } from './lib/pro';
 import { rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
 import { setBusyCheck, idleNow } from './lib/update';
 import ProcessingView from './components/ProcessingView';
@@ -125,7 +126,7 @@ export default function App() {
     if (!isNative()) return;
     const changed = (event: Event) => setDeferred((event as CustomEvent<number>).detail);
     window.addEventListener('reminder-overflow', changed);
-    if (foreground && !locked) void backfillReminders().catch(() => setError('Could not refresh reminders.'));
+    if (foreground && !locked) void backfillReminders().catch(() => setError(tv11(ul, 'rem_refresh_failed')));
     return () => window.removeEventListener('reminder-overflow', changed);
   }, [foreground, locked]);
 
@@ -146,10 +147,35 @@ export default function App() {
   const updateSettings = (s: Settings) => { setSettings(s); saveSettings(s); };
   const ul = settings.userLanguage;
   const t = makeT(ul);
-  const [proOwned, setProOwned] = useState(proOwnedCached);
-  useEffect(() => { refreshPro().then(setProOwned).catch(() => {}); }, []);
+  const [expiry, setExpiry] = useState(proExpiry);
+  const syncPro = () => setExpiry(proExpiry());
+  const proOwned = expiry > Date.now();
+  useEffect(() => {
+    if (!PRO_ENABLED || !isNative()) return;
+    const listener = listenForProChanges(syncPro).catch(() => undefined);
+    return () => { void listener.then(handle => handle?.remove()); };
+  }, []);
+  useEffect(() => {
+    if (!PRO_ENABLED || !foreground || !isNative()) return;
+    const check = () => { void refreshPro().then(syncPro); };
+    check();
+    const poll = window.setInterval(check, 5 * 60_000);
+    return () => window.clearInterval(poll);
+  }, [foreground, online]);
+  useEffect(() => {
+    if (!foreground || !proOwned || !Number.isFinite(expiry)) return;
+    // Long subscriptions exceed the maximum browser timeout.
+    let timer: number;
+    const expire = () => {
+      const remaining = expiry - Date.now();
+      if (remaining > 0) timer = window.setTimeout(expire, Math.min(remaining, 2_147_483_647));
+      else { setExpiry(0); void refreshPro().then(syncPro); }
+    };
+    expire();
+    return () => window.clearTimeout(timer);
+  }, [expiry, foreground, proOwned]);
   useEffect(() => { document.documentElement.dataset.theme = proOwned ? settings.theme ?? 'default' : 'default'; }, [proOwned, settings.theme]);
-  const pro = { owned: proOwned, setOwned: setProOwned, reminderDays: reminderDaysFor(settings, proOwned) };
+  const pro = { owned: proOwned, syncPro, reminderDays: reminderDaysFor(settings, proOwned) };
   useEffect(() => { document.documentElement.lang = ul; document.documentElement.dir = RTL_LANGS.includes(ul) ? 'rtl' : 'ltr'; }, [ul]);
 
   /** Photo check before OCR: too dark / blurry / cut off / tilted -> ask "retake or use anyway?". */
@@ -349,7 +375,7 @@ export default function App() {
       setCurrent(prev => prev?.card.id === card.id ? { ...c, card, saved: true, existing: true } : prev);
       try {
         await reconcileCardReminders(before, c.card, replace?.id);
-      } catch { setError('Saved, but previous reminders could not be cancelled.'); }
+      } catch { setError(tv11(ul, 'cancel_failed')); }
     });
     writes.current = task.catch(() => {});
     return task;
@@ -359,8 +385,8 @@ export default function App() {
     await writes.current;
     // Never let a notification-plugin error block deleting the user's saved cards/photos or resetting a forgotten PIN.
     const warnings: string[] = [];
-    try { await cancelAllReminders(); } catch { warnings.push('Could not cancel all reminders. Notifications may still appear.'); }
-    try { await clearDocumentCopies(); } catch { warnings.push('Some temporary document copies could not be deleted.'); }
+    try { await cancelAllReminders(); } catch { warnings.push(tv11(ul, 'cancel_failed')); }
+    try { await clearDocumentCopies(); } catch { warnings.push(tv11(ul, 'copies_failed')); }
     setIncoming([]);
     clearRenewals();
     await clearAll();
@@ -416,7 +442,7 @@ export default function App() {
         <span className={`net ${online ? 'on sr-only' : 'off'}`} data-testid="net-status"><i className="net-dot" aria-hidden />{online ? t('online') : t('offline')}</span>
       </header>
       <main className="content">
-        {deferred > 0 && <p className="alert info" role="status">The 64-notification limit is full. {deferred} reminders are waiting. Reopen LetterScan as earlier alerts fire to schedule them.</p>}
+        {deferred > 0 && <p className="alert info" role="status">{tv11(ul, 'rem_queue', { n: deferred })}</p>}
         {tab === 'scan' && (progress ? (
           <ProcessingView progress={progress} preview={preview} page={pageNo} />
         ) : current ? (

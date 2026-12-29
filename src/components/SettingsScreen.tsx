@@ -108,7 +108,7 @@ export default function SettingsScreen({ settings, onChange, onShowIntro, lockCf
           <div className="row-btns">
             <button className="btn small danger" data-testid="clear-confirm" onClick={async () => {
               try { const warning = await onClear(); setConfirmClear(false); setClearMsg(warning || t('all_deleted') + ' · ' + tv11(settings.userLanguage, 'renewals_title') + ' 0'); }
-              catch { setClearMsg('Could not complete deletion. Check device storage and notifications.'); }
+              catch { setClearMsg(tv11(settings.userLanguage, 'clear_failed')); }
             }}>{t('delete_all_yes')} · {tv11(settings.userLanguage, 'clear_all')}</button>
             <button className="btn small ghost" onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
           </div>
