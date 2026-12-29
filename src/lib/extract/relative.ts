@@ -46,15 +46,17 @@ const RE_AFTER = /^\s*(?:\(\w+\)\s*)?(from|after|of|following|nach|ab|seit|apres
 const RE_BEFORE = /^\s*(before|prior to|vor|avant|antes d[eao]l?|antes|prima d[ie]ll?'?|prima del|prima)/;
 
 // anchors (what the period counts from / before), looked up in the words after the unit
-const ANCHOR_EVENT: [RegExp, string, string[]][] = [
+const RE_RECEIPT = /receipt|received|service|delivery|notification|zustellung|erhalt|bekanntgabe|zugang|reception|notificacion|recepcion|recibo|notifica|ricevimento|ricezione|notificacao|rececao|recebimento/;
+const RE_ISSUE_ANCHOR = /date of (this|the) (notice|letter|invoice|document|e-?mail|message)|issue|this notice|this letter|this (e-?mail|message)|(dieser|dieses) (e-?mail|nachricht|schreibens?)|(ce|du present) (courriel|message|e-?mail|courrier)|(este|esta) (correo|mensaje|e-?mail|comunicacion)|(questa|della presente) (e-?mail|comunicazione|lettera)|(deste|desta) (e-?mail|mensagem|comunicacao)|bescheid|schreiben|datum|ausstellung|la presente|l'avis|date d'emission|la date|emision|esta (carta|notificacion)|emissione|presente|data (do|da|de) (aviso|carta|emissao)|emissao/;
+
+const ANCHORS: [RegExp, DeadlineCalc['anchor'], string[]?][] = [
+  [RE_RECEIPT, 'receipt'],
+  [RE_ISSUE_ANCHOR, 'issue'],
   [/arriv|check-?in|anreise|ankunft|llegada|chegada|entrada|arrivee/, 'arrival', ['arrival', 'check-in', 'check in', 'anreise', 'ankunft', 'arrivee', 'arrivée', 'llegada', 'entrada', 'arrivo', 'chegada', 'data de chegada', 'fecha de llegada', 'fecha de entrada']],
   [/depart|abflug|abfahrt|salida|partenza|partida|flight|vol |vuelo|volo|voo/, 'departure', ['departure', 'abflug', 'abfahrt', 'depart', 'départ', 'salida', 'partenza', 'partida', 'flight date']],
   [/appointment|termin|rendez-vous|cita|appuntamento|entrevista|interview|colloquio/, 'appointment', ['appointment', 'termin', 'rendez-vous', 'cita', 'appuntamento', 'entrevista', 'interview', 'colloquio', 'marcada para']],
   [/move-in|einzug|mietbeginn|tenancy start|entrega|consegna|start of the tenancy|inicio del contrato|data de entrega|key handover|ubergabe/, 'move-in', ['move-in', 'move in', 'tenancy start date', 'tenancy start', 'einzug', 'mietbeginn', 'übergabe', 'ubergabe', 'fecha de entrada', 'entrega de llaves', 'data di consegna', 'data de entrega', 'data de entrega das chaves', 'date d\'entree']],
 ];
-const RE_RECEIPT = /receipt|received|service|delivery|notification|zustellung|erhalt|bekanntgabe|zugang|reception|notificacion|recepcion|recibo|notifica|ricevimento|ricezione|notificacao|rececao|recebimento/;
-const RE_ISSUE_ANCHOR = /date of (this|the) (notice|letter|invoice|document|e-?mail|message)|issue|this notice|this letter|this (e-?mail|message)|(dieser|dieses) (e-?mail|nachricht|schreibens?)|(ce|du present) (courriel|message|e-?mail|courrier)|(este|esta) (correo|mensaje|e-?mail|comunicacion)|(questa|della presente) (e-?mail|comunicazione|lettera)|(deste|desta) (e-?mail|mensagem|comunicacao)|bescheid|schreiben|datum|ausstellung|la presente|l'avis|date d'emission|la date|emision|esta (carta|notificacion)|emissione|presente|data (do|da|de) (aviso|carta|emissao)|emissao/;
-
 const ISSUE_CUES = ['sent', 'date sent', 'gesendet', 'envoye le', 'enviado', 'inviato', 'enviado em', 'date of issue', 'issue date', 'issued', 'issued on', 'date of this notice', 'date of notice', 'notice date', 'dated', 'letter date', 'date',
   'datum', 'datum des bescheids', 'bescheiddatum', 'ausgestellt am', 'ausgestellt', 'ausstellungsdatum', 'erstellt am',
   'date d\'emission', 'emis le', 'fait le', 'date de l\'avis', 'date d\'envoi',
@@ -120,17 +122,23 @@ export function addPeriod(iso: string, n: number, unit: Unit, business: boolean,
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
 }
 
+type StartDate = Pick<DateCand, 'iso' | 'ambiguous' | 'repaired'> & { snippet: string };
+function startDate(text: string, c: DateCand): StartDate {
+  return { iso: c.iso, snippet: cleanSnippet(snippetFor(text, c.start, c.end)), ambiguous: c.ambiguous, repaired: c.repaired };
+}
+
 /** Issue / letter date printed on the document, if any. */
-export function findIssueDate(text: string, cands: DateCand[]): { iso: string; snippet: string } | null {
+export function findIssueDate(text: string, cands: DateCand[]): StartDate | null {
   const f = foldDoc(text);
   const ls = lines(text);
-  let best: { iso: string; snippet: string; score: number } | null = null;
+  let best: StartDate | null = null;
+  let bestScore = 0;
   cands.forEach((c, i) => {
     if (c.precision !== 'day') return;
     const prevEnd = i > 0 ? cands[i - 1].end : 0;
     const li = ls[lineAt(ls, c.start)];
     const before = f.slice(li.start, c.start);
-    if (OFFENCE.test(before)) return;
+    if (OFFENCE.test(before) || /\b(?:appointment|interview|termin|rendez-vous|cita|appuntamento|entrevista)\b/.test(before)) return;
     let score = 0;
     const cue = nearestCueBefore(f, c.start, reIssue, Math.min(40, c.start - prevEnd));
     if (cue && cue.dist <= 25) {
@@ -143,22 +151,30 @@ export function findIssueDate(text: string, cands: DateCand[]): { iso: string; s
     // two-column letters often put the dateline after other text on the same OCR line, so match at the end only
     const dl = /(?:^|\s)([A-ZÀ-Ý][\p{L}\-]{1,25}(?: [A-ZÀ-Ý][\p{L}\-]{1,20})?),\s*(le|den|am|il|el|em)?\s*$/u.exec(text.slice(li.start, c.start));
     if (dl && !WEEKDAY.test(fold(dl[1]))) score = Math.max(score, 2.5);
-    if (score > 0 && (!best || score > best.score)) best = { iso: c.iso, snippet: snippetFor(text, c.start, c.end), score };
+    if (score > bestScore) { best = startDate(text, c); bestScore = score; }
   });
-  return best ? { iso: (best as { iso: string }).iso, snippet: (best as { snippet: string }).snippet } : null;
+  return best;
 }
 
-function findEventDate(text: string, cands: DateCand[], cues: string[]): { iso: string; snippet: string } | null {
+function findEventDate(text: string, cands: DateCand[], cues: string[]): StartDate | null {
   const f = foldDoc(text);
   const re = phraseRe(cues.map((c) => fold(c)));
-  let best: { iso: string; snippet: string; dist: number } | null = null;
+  let best: StartDate | null = null;
+  let bestDist = Infinity;
   cands.forEach((c, i) => {
     if (c.precision !== 'day') return;
     const prevEnd = i > 0 ? cands[i - 1].end : 0;
     const cue = nearestCueBefore(f, c.start, re, Math.min(45, c.start - prevEnd));
-    if (cue && (!best || cue.dist < best.dist)) best = { iso: c.iso, snippet: snippetFor(text, c.start, c.end), dist: cue.dist };
+    if (cue && cue.dist < bestDist) { best = startDate(text, c); bestDist = cue.dist; }
   });
-  return best ? { iso: (best as { iso: string }).iso, snippet: (best as { snippet: string }).snippet } : null;
+  return best;
+}
+
+export function startDateWarning(base: DeadlineCalc['base']): string {
+  const notes: string[] = [];
+  if (base?.ambiguous) notes.push('Day/month order in the start date is ambiguous. Check the original before using this deadline.');
+  if (base?.repaired) notes.push(`A digit in the start date was probably misread (${base.repaired}). Check the original before using this deadline.`);
+  return notes.join(' ');
 }
 
 export function findRelativeDeadlines(text: string, cands: DateCand[]): RelativeDeadline[] {
@@ -175,7 +191,9 @@ export function findRelativeDeadlines(text: string, cands: DateCand[]): Relative
     const business = BUSINESS.includes(m[3] ?? '') || BUSINESS.includes(m[5] ?? '') || /werktag|arbeitstag/.test(m[4]);
     const start = m.index, end = m.index + m[0].length;
     const pre = denoise(text.slice(Math.max(0, start - 45), start));
-    const post = denoise(text.slice(end, end + 80));
+    // OCR may wrap the rule, but the next sentence or labelled row is a separate instruction.
+    const tail = text.slice(end, end + 80).split(/[.;!?]|\n(?=[^\n:]*:)/, 1)[0];
+    const post = denoise(tail);
     const isBefore = RE_BEFORE.test(post);
     const triggered = RE_TRIGGER.test(pre);
     const afterWord = RE_AFTER.exec(post);
@@ -184,21 +202,27 @@ export function findRelativeDeadlines(text: string, cands: DateCand[]): Relative
     const anchorText = post.slice(0, 70);
     let anchor: DeadlineCalc['anchor'] = 'unspecified';
     let eventCues: string[] | null = null;
-    for (const [re, name, cues] of ANCHOR_EVENT) if (re.test(anchorText)) { anchor = name as DeadlineCalc['anchor']; eventCues = cues; break; }
-    if (anchor === 'unspecified') {
-      if (RE_RECEIPT.test(anchorText)) anchor = 'receipt';
-      else if (RE_ISSUE_ANCHOR.test(anchorText)) anchor = 'issue';
+    let nearest = Infinity;
+    for (const [re, name, cues] of ANCHORS) {
+      const at = anchorText.search(re);
+      if (at >= 0 && at < nearest) {
+        nearest = at;
+        anchor = name;
+        eventCues = cues ?? null;
+      }
     }
     if (isBefore && !eventCues) continue; // "2 hours before eating" etc. is not a deadline
     if (!triggered && anchor === 'unspecified') continue;
-    const ruleSnippet = cleanSnippet(snippetFor(text, start, Math.min(text.length, end + 18), triggered ? Math.max(0, start - 25) : start));
+    const lineStart = text.lastIndexOf('\n', start - 1) + 1;
+    const cueStart = triggered && !RE_TRIGGER.test(f.slice(lineStart, start)) ? Math.max(0, start - 25) : start;
+    const ruleSnippet = cleanSnippet(snippetFor(text, start, end + Math.min(tail.length, 18), cueStart));
     let base: DeadlineCalc['base'] = null;
     if (eventCues) {
       const ev = findEventDate(text, cands, eventCues);
-      if (ev) base = { iso: ev.iso, snippet: cleanSnippet(ev.snippet), label: `${anchor} date` };
+      if (ev) base = { ...ev, label: `${anchor} date` };
     } else {
       issue ??= findIssueDate(text, cands);
-      if (issue) base = { iso: issue.iso, snippet: cleanSnippet(issue.snippet), label: 'document date' };
+      if (issue) base = { ...issue, label: 'document date' };
     }
     const direction = isBefore ? 'before' : 'after';
     const resultIso = base ? addPeriod(base.iso, n, unit, business, isBefore ? -1 : 1) : null;
@@ -218,6 +242,8 @@ export function findRelativeDeadlines(text: string, cands: DateCand[]): Relative
     } else {
       notes.push('The document does not say what the period counts from; it is counted here from the document date. Check the original.');
     }
+    const warning = startDateWarning(base);
+    if (warning) { notes.push(warning); confidence = 'low'; }
     if (business) notes.push('Working days counted Monday to Friday; public holidays are NOT taken into account.');
     if (unit === 'hour') notes.push('Hours rounded to whole days on the safe (earlier) side; the exact time of day matters.');
     out.push({ iso: resultIso, calc: { ruleSnippet, n, unit, business, direction, anchor, base, resultIso }, confidence, note: notes.join(' '), start, end });

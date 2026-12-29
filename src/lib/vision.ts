@@ -3,7 +3,7 @@
 // NOT VERIFIED ON A DEVICE: written and type-checked on Linux without Xcode. ocr.ts falls back to Tesseract whenever
 // this is unavailable, throws, or returns too little text, so the web/PWA and a broken native build keep working.
 import { registerPlugin } from '@capacitor/core';
-import { RTL_LANGS, type ReadLang } from './types';
+import type { ReadLang } from './types';
 
 export interface VisionLine { text: string; confidence: number; x: number; y: number; w: number; h: number }
 export interface VisionResult { lines: VisionLine[]; width: number; height: number; languages: string[]; revision?: number }
@@ -38,7 +38,7 @@ async function visionId(l: ReadLang, plugin: VisionPlugin): Promise<string> {
 }
 
 /** Order lines like a reader: top to bottom; order boxes within each row by its writing direction. */
-export function linesToText(lines: VisionLine[], language: ReadLang | 'he' | 'auto' = 'auto'): string {
+export function linesToText(lines: VisionLine[], _language: ReadLang | 'he' | 'auto' = 'auto'): string {
   const sorted = [...lines].filter((l) => l.text.trim()).sort((a, b) => a.y + a.h / 2 - (b.y + b.h / 2));
   const rows: VisionLine[][] = [];
   for (const l of sorted) {
@@ -47,9 +47,21 @@ export function linesToText(lines: VisionLine[], language: ReadLang | 'he' | 'au
     if (row && Math.abs(c - (row[0].y + row[0].h / 2)) < Math.min(row[0].h, l.h) * 0.5) row.push(l); else rows.push([l]);
   }
   return rows.map((row) => {
-    const rtl = row.some(l => /[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(l.text))
-      || ((RTL_LANGS.includes(language) || language === 'he') && !row.some(l => /\p{L}/u.test(l.text)));
-    return row.sort((a, b) => rtl ? b.x - a.x : a.x - b.x).map(l => l.text.trim()).join('   ');
+    // Reverse runs, keeping a split amount, date or Latin name in physical left-to-right order.
+    // Arabic-Indic digits and punctuation are part of the number, not RTL letters.
+    const runs: string[][] = [];
+    let ltr: string[] | undefined;
+    for (const box of row.sort((a, b) => a.x - b.x)) {
+      const text = box.text.trim();
+      if (/(?=\p{L})[\p{Script=Arabic}\p{Script=Hebrew}]/u.test(text)) {
+        runs.push([text]);
+        ltr = undefined;
+      } else {
+        if (!ltr) { ltr = []; runs.push(ltr); }
+        ltr.push(text);
+      }
+    }
+    return runs.reverse().flat().join('   ');
   }).join('\n');
 }
 /** Mean line confidence weighted by text length, as a 0..100 number like Tesseract's. */

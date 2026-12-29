@@ -1,4 +1,4 @@
-import type { ActionCard, Confidence, DocType, Field, Money } from '../types';
+import type { ActionCard, Confidence, DocType } from '../types';
 import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor } from './normalize';
 
 const CUR_SYMBOL: Record<string, string> = { '€': 'EUR', '£': 'GBP', '$': 'USD', 'us$': 'USD', 'r$': 'BRL', 'chf': 'CHF', 'eur': 'EUR', 'euro': 'EUR', 'euros': 'EUR', 'gbp': 'GBP', 'usd': 'USD', 'brl': 'BRL', 'fr.': 'CHF', 'sfr': 'CHF' };
@@ -7,37 +7,44 @@ const CUR = '(€|£|us\\$|r\\$|\\$|chf|eur|euros?|gbp|usd|brl|sfr)';
 const EURO_WORDS = [...new Set(['avro', 'евро', 'євро', 'يورو', 'یورو', 'यूरो', '欧元'].flatMap((w) => [w, fold(w)]))];
 const CUR_AFTER = CUR.replace(')', '|' + EURO_WORDS.join('|') + ')');
 for (const w of EURO_WORDS) CUR_SYMBOL[w] = 'EUR';
-const NUM = '(\\d{1,3}(?:[.,\\u2009\\u202f ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?:,-|\\.-)?';
+// Consume the entire token before validating its grouping. Neither currency position may
+// rescue just the first or last digits of a malformed number.
+const NUM = String.raw`(\d+(?:[.,'’‘\u2009\u202f ]\d+)*)(?:[.,]-)?`;
+const END_NUM = String.raw`(?!\d|[.,'’‘\u2009\u202f ]+\d)`;
+// The decimal separator can repeat a thousands separator on OCR ("2.850.00").
+const AMOUNT = /^(\d+|[1-9]\d{0,2}([.,' ])\d{3}(?:\2\d{3})*|[1-9]\d?(?:,\d{2})+,\d{3})(?:[.,](\d{1,2}))?$/;
 
 export function parseAmount(raw: string): number | null {
-  let s = raw.replace(/[\u2009\u202f ]/g, '').replace(/[,.]-$/, '');
-  const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
-  if (lastDot >= 0 && lastComma >= 0) {
-    const dec = lastDot > lastComma ? '.' : ',';
-    const thou = dec === '.' ? ',' : '.';
-    s = s.split(thou).join('').replace(dec, '.');
-  } else if (lastComma >= 0) {
-    const after = s.length - lastComma - 1;
-    if (after <= 2 && s.split(',').length > 2) s = s.slice(0, lastComma).replace(/,/g, '') + '.' + s.slice(lastComma + 1); // "2,850,00"
-    else s = after === 3 && s.split(',').length >= 2 && !/^0/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
-  } else if (lastDot >= 0) {
-    const after = s.length - lastDot - 1;
-    if (after <= 2 && s.split('.').length > 2) s = s.slice(0, lastDot).replace(/\./g, '') + '.' + s.slice(lastDot + 1); // OCR "2.850.00" (comma read as dot)
-    else if (after === 3 && s.split('.').length >= 2) s = s.replace(/\./g, '');
-  }
-  const n = Number(s);
+  const m = AMOUNT.exec(raw.replace(/[’‘]/g, "'").replace(/[\u2009\u202f]/g, ' ').replace(/[,.]-$/, ''));
+  if (!m) return null;
+  const [, whole, , fraction] = m;
+  const n = Number(whole.replace(/\D/g, '') + '.' + (fraction ?? '0'));
   return Number.isFinite(n) ? n : null;
 }
 
-const NO_PAYMENT = phraseRe(['no payment is required', 'no payment is requested', 'no payment required', 'no payment needed', 'nothing to pay', 'does not request any payment', 'keine zahlung', 'nichts zu zahlen', 'aucun paiement', 'rien a payer', 'ningun pago', 'no tiene que pagar', 'nessun pagamento', 'non deve pagare', 'nenhum pagamento', 'nao tem de pagar', 'nao precisa de pagar'], '');
+// A bare "no payment" can introduce a collection demand ("no payment received").
+const NO_PAYMENT = phraseRe([
+  'no payment is required', 'no payment is requested', 'no payment required', 'no payment requested', 'no payment needed', 'nothing to pay', 'does not request any payment',
+  'keine zahlung erforderlich', 'keine zahlung ist erforderlich', 'keine zahlung notwendig', 'keine zahlung notig', 'keine zahlung verlangt', 'keine zahlung gefordert', 'keine zahlung fallig', 'nichts zu zahlen',
+  'aucun paiement requis', "aucun paiement n'est requis", "aucun paiement n'est demande", 'aucun paiement demande', 'aucun paiement necessaire', "aucun paiement n'est necessaire", "aucun paiement n'est exige", 'rien a payer',
+  'ningun pago requerido', 'ningun pago necesario', 'no es necesario ningun pago', 'no se requiere ningun pago', 'no se solicita ningun pago', 'no tiene que pagar',
+  'nessun pagamento richiesto', 'nessun pagamento necessario', 'nessun pagamento e richiesto', 'non e necessario nessun pagamento', 'non e richiesto nessun pagamento', 'non deve pagare',
+  'nenhum pagamento necessario', 'nenhum pagamento exigido', 'nenhum pagamento e necessario', 'nenhum pagamento solicitado', 'nao e solicitado nenhum pagamento', 'nao e necessario nenhum pagamento', 'nao e exigido nenhum pagamento', 'nao tem de pagar', 'nao precisa de pagar',
+], '');
 
-export const noPaymentMatch = (text: string) => NO_PAYMENT.exec(fold(text));
+export const noPaymentMatch = (text: string) => execBounded(NO_PAYMENT, fold(text).replace(/’/g, "'"));
+
+// Shared refund stems for direction, bill actions and QR defaults.
+export const REFUND_CUE = /(?:^|[^a-z])(?:refund|reimburse|repaid|compensation|rembours|indemnisation|erstatt|ruckerstatt|entschadigung|gutschrift|reembols|compensacion|devolucion|rimbors|compensazion|indennizz|devolucao|indemnizacao|compensacao|estorno)/;
 
 export function paymentRuledOut(card: Pick<ActionCard, 'amount' | 'ocrText' | 'docType'>): boolean {
   const type = card.docType.value;
-  if (card.amount.value?.amount === 0) return true;
+  if (card.amount.value?.amount === 0 || card.amount.credit) return true;
+  // Older saved cards and AI fields may still hold a positive value for a credit.
+  const source = card.amount.snippet ?? card.ocrText;
+  if (card.amount.value && /[(−-]|cr(?:edit)?\b/i.test(source) && scanAmounts(source).some(c => c.credit)) return true;
   if (!type || !['utility_bill', 'parking_fine', 'debt_collection', 'broadcast_fee'].includes(type)) return false;
-  return !!noPaymentMatch(card.ocrText) || /^\s*(?:amount due|total due|balance(?: due)?)\s*:?\s*(?:[€£$]\s*)?[-−]\s*(?:[€£$]\s*)?\d/im.test(card.ocrText);
+  return !!noPaymentMatch(card.ocrText) || REFUND_CUE.test(fold(card.amount.snippet ?? '')) || /^\s*(?:amount due|total due|balance(?: due)?)\s*:?\s*(?:[€£$]\s*)?[-−]\s*(?:[€£$]\s*)?\d/im.test(card.ocrText);
 }
 
 const GENERIC = ['amount', 'total', 'sum', 'price', 'betrag', 'summe', 'preis', 'montant', 'prix', 'somme', 'importe', 'precio', 'total', 'importo', 'prezzo', 'totale', 'valor', 'montante', 'preco', 'quantia'];
@@ -65,28 +72,43 @@ const STAKE_RES = Object.fromEntries(Object.entries(STAKE).map(([t, l]) => [t, l
 const ID_LINE = /(?:^|[^a-z])(matric\w*|kennzeichen|targa|immatriculation|plaque|licen[cs]e plate|plate|registration|reg\.? no|iban|bic|swift|tel|telefon|telephone|telefone|telefono|phone|fax|referencia|reference|aktenzeichen|kassenzeichen|chassis|vin)(?![a-z])/;
 const LEGAL_AFTER = /^\s*(?:abs\b|absatz|satz\b|ziff|nr\.?\s*\d|stvo|stgb|stpo|bgb|owig|aufenthg|i\.?\s?v\.?\s?m|[a-z]?\s*(?:abs|stvo))/;
 
-interface Cand { amount: number; currency: string; start: number; end: number; decimals?: boolean; lostDecimal?: boolean; maybeNoDecimal?: number; noCurrency?: boolean }
+interface Cand { credit?: boolean; amount: number; currency: string; start: number; end: number; decimals?: boolean; lostDecimal?: boolean; maybeNoDecimal?: number; noCurrency?: boolean }
 const BARE_LABELS = ['total due', 'amount due', 'amountdue', 'totaldue', 'balance due', 'balance', 'total to pay', 'to pay', 'amount', 'total',
   'rechnungsbetrag', 'gesamtbetrag', 'zu zahlen', 'betrag', 'summe', 'montant a payer', 'total a payer', 'a payer', 'montant', 'solde',
   'importe a pagar', 'total a pagar', 'a pagar', 'importe', 'importo da pagare', 'totale da pagare', 'da pagare', 'importo', 'totale', 'valor a pagar', 'valor', 'montante'];
-const RE_BARE = new RegExp(`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\\S\\n]*:?[^\\S\\n]*(\\d{1,3}(?:[.,\\u2009\\u202f ]\\d{3})*[.,]\\d{2})(?![\\d.,]|[^\\S\\n]?\\d)`, 'g');
+const RE_BARE = new RegExp(String.raw`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\S\n]*:?[^\S\n]*${NUM}${END_NUM}`, 'g');
 
-export function findAmounts(text: string): Cand[] {
+function isCredit(f: string, start: number, end: number): boolean {
+  const before = f.slice(f.lastIndexOf('\n', start - 1) + 1, start).trimEnd();
+  const lineEnd = f.indexOf('\n', end);
+  const after = f.slice(end, lineEnd < 0 ? f.length : lineEnd).trimStart();
+  if (/[-−]$|\b(?:cr|credit(?: balance)?)\s*:?$/.test(before) || /^(?:[-−]|(?:cr|credit)\b)/.test(after)) return true;
+  // Accounting parentheses enclose a balance or a standalone amount. A price in
+  // explanatory prose ("80 % des Gesamtpreises (729,60 EUR)") is still positive.
+  return (before.trim() === '(' && /^\)[.,;]?$/.test(after))
+    || (after.startsWith(')') && /(?::|\b(?:balance|due|total|amount|saldo|solde))\s*\($/.test(before));
+}
+
+function scanAmounts(text: string): Cand[] {
   const f = foldDoc(text);
   const all: (Cand & { digits: number; raw: string })[] = [];
   // "€ 35.50" and "35,50 €" forms; the space must not be a line break. When both overlap (e.g. "35,50 € 1" read
   // with a stray margin digit) the reading with more digits wins, instead of whichever regex ran first.
   // Prefix form also accepts "£214 60" (decimal separator lost by OCR: a space then exactly 2 digits).
-  const res = [new RegExp(`(^|[^a-z])${CUR}[^\\S\\n]?(?:(\\d{1,4} \\d{2})(?![\\d.,]|[^\\S\\n]?\\d)|${NUM})`, 'g'), new RegExp(`(^|[^\\d.,])${NUM}[^\\S\\n]?${CUR_AFTER}(?![a-z])`, 'g')];
+  const res = [
+    new RegExp(String.raw`(^|[^a-z])${CUR}[^\S\n]?([-−][^\S\n]*)?${NUM}${END_NUM}`, 'g'),
+    new RegExp(String.raw`(^|[^\d.,'’‘])${NUM}[^\S\n]?${CUR_AFTER}(?![a-z])`, 'g'),
+  ];
   res.forEach((re, k) => {
     let m: RegExpExecArray | null;
     while ((m = execBounded(re, f))) {
       const cur = k === 0 ? m[1] : m[2];
-      const lostDecimal = k === 0 && !!m[2];
-      const num = k === 0 ? (m[2] ? m[2].replace(' ', '.') : m[3]) : m[1];
-      // A sign can precede the symbol or the number, with optional spacing.
+      const raw = k === 0 ? m[3] : m[1];
+      const lostDecimal = k === 0 && /^\d{1,4} \d{2}$/.test(raw);
+      const num = lostDecimal ? raw.replace(' ', '.') : raw;
       const lineStart = f.lastIndexOf('\n', m.index - 1) + 1;
-      if (/[-−][^\S\n]*$/.test(f.slice(lineStart, m.index))) continue;
+      if (k === 1 && /\d[.,'’‘\u2009\u202f ]+$/.test(f.slice(lineStart, m.index))) continue;
+      const credit = (k === 0 && !!m[2]) || isCredit(f, m.index, m.index + m[0].length);
       const amount = parseAmount(num);
       if (amount === null) continue;
       // OCR reads the legal section sign "§" as "$": "$ 41 Abs. 1", "$ 49 StVO" are paragraphs, not dollars
@@ -95,30 +117,38 @@ export function findAmounts(text: string): Cand[] {
       if (!/[.,]\d{2}\b/.test(num) && ID_LINE.test(f.slice(Math.max(lineStart, m.index - 24), m.index))) continue;
       // "$8450" right after a symbol with no separator: OCR often drops a faint decimal point ("$84.50").
       // Keep the reading but flag it, so the card never presents a possible 100x amount as certain.
-      const maybeNoDecimal = k === 0 && !m[2] && /^\d{3,5}$/.test(num) && !/00$/.test(num) ? amount / 100 : undefined;
-      all.push({ maybeNoDecimal, lostDecimal, amount, currency: CUR_SYMBOL[cur] ?? cur.toUpperCase(), start: m.index, end: m.index + m[0].length, digits: num.replace(/\D/g, '').length, raw: num.replace(/,-$|\.-$/, '') });
+      const maybeNoDecimal = k === 0 && !lostDecimal && /^\d{3,5}$/.test(num) && !/00$/.test(num) ? amount / 100 : undefined;
+      all.push({ credit, maybeNoDecimal, lostDecimal, amount, currency: CUR_SYMBOL[cur] ?? cur.toUpperCase(), start: m.index, end: m.index + m[0].length, digits: num.replace(/\D/g, '').length, raw: num.replace(/,-$|\.-$/, '') });
     }
   });
-  // No currency symbol at all ("Total due: 84.50"): only a number with exactly 2 decimals right after a money label on
+  // No currency symbol at all ("Total due: 84.50"): only zero or a number with two decimals after a money label on
   // the same line, so dates, account, phone and zip codes are never read as money. Currency: the document's own
   // currency if another amount shows it, else none (the card then says to check the currency).
   const docCur = (() => { const n = new Map<string, number>(); for (const c of all) n.set(c.currency, (n.get(c.currency) ?? 0) + 1); return [...n.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''; })();
   let mb: RegExpExecArray | null;
   RE_BARE.lastIndex = 0;
   while ((mb = execBounded(RE_BARE, f))) {
+    if (mb[2] !== '0' && !/[.,]\d{2}$/.test(mb[2])) continue;
     const amount = parseAmount(mb[2]);
     if (amount === null) continue;
     const start = mb.index + mb[0].length - mb[2].length;
-    all.push({ amount, currency: docCur, start, end: mb.index + mb[0].length, digits: mb[2].replace(/\D/g, '').length, raw: mb[2], noCurrency: !docCur });
+    all.push({ credit: isCredit(f, start, mb.index + mb[0].length), amount, currency: docCur, start, end: mb.index + mb[0].length, digits: mb[2].replace(/\D/g, '').length, raw: mb[2], noCurrency: !docCur });
   }
   all.sort((a, b) => b.digits - a.digits || a.start - b.start);
   const out: Cand[] = [];
-  for (const c of all) if (!out.some((o) => c.start < o.end && c.end > o.start)) out.push({ amount: c.amount, currency: c.currency, start: c.start, end: c.end, decimals: /[.,]\d{1,2}$|^\d+ \d{2}$/.test(c.raw) || c.lostDecimal, lostDecimal: c.lostDecimal, maybeNoDecimal: c.maybeNoDecimal, noCurrency: c.noCurrency });
+  for (const c of all) if (!out.some((o) => c.start < o.end && c.end > o.start)) out.push({ credit: c.credit, amount: c.amount, currency: c.currency, start: c.start, end: c.end, decimals: /[.,]\d{1,2}$|^\d+ \d{2}$/.test(c.raw) || c.lostDecimal, lostDecimal: c.lostDecimal, maybeNoDecimal: c.maybeNoDecimal, noCurrency: c.noCurrency });
   return out.sort((a, b) => a.start - b.start);
 }
 
-export function findMoney(text: string, docType: DocType): Field<Money> {
-  const cands = findAmounts(text);
+export function findAmounts(text: string): Cand[] {
+  return scanAmounts(text).filter(c => !c.credit);
+}
+
+const HISTORICAL = /\b(?:previous (?:amount|balance|total)|(?:last|previous|prior) payment|(?:letzte|vorherige) zahlung|(?:dernier paiement|paiement precedent)|(?:ultimo|anterior) pago|pago anterior|ultimo pagamento|pagamento (?:anterior|precedente))\b/;
+const BALANCE = /\b(?:balance|amount due|saldo|solde|kontostand|rechnungsbetrag|betrag|montant|importe|importo|valor)\b/;
+
+export function findMoney(text: string, docType: DocType): ActionCard['amount'] {
+  const cands = scanAmounts(text);
   if (!cands.length) return { value: null, snippet: null, confidence: null };
   const f = foldDoc(text);
   const scored = cands.map((c, i) => {
@@ -136,9 +166,14 @@ export function findMoney(text: string, docType: DocType): Field<Money> {
     if (g && 1.5 > score) { score = 1.5; cueStart = g.start; close = g.dist <= 25; }
     const lo = nearestCueBefore(f, c.start, reLower, Math.min(win, 40));
     if (lo) score -= 1;
-    const label = f.slice(f.lastIndexOf('\n', c.start - 1) + 1, c.start);
-    if (/\bprevious\s+(?:amount|balance|total)\b/.test(label)) score -= 4;
-    return { c, score, cueStart, close };
+    const label = f.slice(Math.max(prevEnd, f.lastIndexOf('\n', c.start - 1) + 1), c.start);
+    if (c.amount === 0 && (BALANCE.test(label) || RE_TOTAL_LINE.test(label))) {
+      score = Math.max(score, 3);
+      close = true;
+    }
+    const historical = HISTORICAL.test(label);
+    if (historical) score -= 5;
+    return { c, score, cueStart, close, historical };
   });
   // Implausible picks: "1" / "$1" without decimals and without a strong cue is almost always OCR junk.
   const usable = scored.filter((x) => x.score >= 3 || x.c.amount >= 2 || (x.c.amount > 0 && x.c.decimals));
@@ -149,16 +184,17 @@ export function findMoney(text: string, docType: DocType): Field<Money> {
   const notes: string[] = [];
   let forceLow = false;
   // No cue at all: prefer the document's main currency (a lone "$" in a euro document is usually a misread symbol).
-  if (top.score < 1.5) {
+  const current = usable.filter(x => !x.historical && !x.c.credit);
+  if (top.score < 1.5 && !top.c.credit) {
     const cnt = new Map<string, number>();
-    for (const x of usable) cnt.set(x.c.currency, (cnt.get(x.c.currency) ?? 0) + 1);
+    for (const x of current) cnt.set(x.c.currency, (cnt.get(x.c.currency) ?? 0) + 1);
     const main = [...cnt.entries()].sort((a, b) => b[1] - a[1])[0];
-    if (main[1] > (cnt.get(top.c.currency) ?? 0)) top = usable.find((x) => x.c.currency === main[0])!;
+    if (main && main[1] > (cnt.get(top.c.currency) ?? 0)) top = current.find((x) => x.c.currency === main[0])!;
   }
   // Rental move-in sheets: the deposit is the money at stake. If its label was unreadable, the largest amount
   // that is not marked as monthly rent is the best guess, shown with low confidence.
   if (docType === 'rental_move_in' && top.score < 3) {
-    const big = usable.filter((x) => x.score > 0).sort((a, b) => b.c.amount - a.c.amount)[0];
+    const big = current.filter((x) => x.score > 0).sort((a, b) => b.c.amount - a.c.amount)[0];
     if (big && big !== top) { top = big; forceLow = true; notes.push('The deposit label could not be read; this is the largest amount found.'); }
   }
   // Itemised tables: a line labelled "Total"/"Gesamtbetrag"/... whose amount is the exact sum of the amounts
@@ -168,6 +204,8 @@ export function findMoney(text: string, docType: DocType): Field<Money> {
   if (tot) { top = scored.find((x) => x.c === tot)!; forceLow = false; notes.length = 0; }
   // A "Total" line below the pick whose amount could not be read: the pick is probably just one row of the table.
   else if (unreadableTotalBelow(f, cands, top.c)) { forceLow = true; notes.push('A total line below this amount could not be read; the total may be different.'); }
+  // Keep a credit or a previous payment from becoming a positive amount after any of the overrides.
+  if (top.c.credit || top.historical) return { value: null, snippet: snippetFor(text, top.c.start, top.c.end), confidence: null, credit: top.c.credit };
   if (top.c.lostDecimal) notes.push('The decimal separator was not readable; check the amount.');
   // "$8450" that may have lost its decimal point: another amount on the page with exactly the cents reading (a total,
   // a previous balance) settles it. Otherwise both readings are kept and the card says to check the letter.
@@ -175,7 +213,7 @@ export function findMoney(text: string, docType: DocType): Field<Money> {
   let crossChecked = false;
   if (top.c.maybeNoDecimal !== undefined) {
     const m = top.c.maybeNoDecimal;
-    const agrees = cands.some((c) => c !== top.c && c.decimals && c.currency === top.c.currency && Math.abs(c.amount - m) < 0.005);
+    const agrees = cands.some((c) => c !== top.c && !c.credit && c.decimals && c.currency === top.c.currency && Math.abs(c.amount - m) < 0.005);
     if (agrees) { top = { ...top, c: { ...top.c, amount: m, maybeNoDecimal: undefined, decimals: true } }; crossChecked = true; }
     else { alt = m; notes.push(`Check the letter: the decimal point may be missing. It is either ${m.toFixed(2)} or ${top.c.amount}.`); }
   }
@@ -219,7 +257,7 @@ function totalOverride(text: string, f: string, cands: Cand[], top: Cand, docTyp
     if (!RE_TOTAL_LINE.test(f.slice(lineStart, t.start))) continue;
     for (let k = 2; k <= Math.min(8, i); k++) {
       const parts = cands.slice(i - k, i);
-      if (parts.some((p) => p.currency !== t.currency)) break;
+      if (parts.some((p) => p.credit || p.currency !== t.currency)) break;
       const sum = parts.reduce((a, p) => a + p.amount, 0);
       if (Math.abs(sum - t.amount) > 0.011) continue;
       if (!parts.includes(top)) return null;

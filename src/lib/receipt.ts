@@ -9,7 +9,7 @@
 //    (Zustellung) - the date the postal worker writes on the envelope.
 // Every other country: NOT verified; the period is counted from the date the user enters, and the card says so.
 import type { ActionCard, DeadlineCalc, DocType } from './types';
-import { addPeriod } from './extract/relative';
+import { addPeriod, startDateWarning } from './extract/relative';
 
 export type ReceiptKind = 'deemed4' | 'served' | 'actual';
 export interface ReceiptRule { country: string; kind: ReceiptKind; verified: boolean; law: string | null }
@@ -84,10 +84,15 @@ export function applyReceived(card: ActionCard, receivedIso: string, country: st
   if (!calc || calc.anchor !== 'receipt') return card;
   const posted = calc.base && calc.base.label === 'document date' ? calc.base.iso : (card.received?.postedIso ?? null);
   const r = computeFromReceipt(calc, receivedIso, posted, country, card.docType.value);
-  const base = { iso: r.safeStart, snippet: r.safeStart, label: r.safeStart === receivedIso ? 'receipt date' : 'deemed receipt date' };
+  // A deemed start still depends on the printed posting date. An actual receipt replaces it.
+  const deemed = r.rule.kind === 'deemed4' && !!posted;
+  const base = {
+    iso: r.safeStart, snippet: r.safeStart, label: deemed ? 'deemed receipt date' : 'receipt date',
+    ambiguous: deemed ? calc.base?.ambiguous : undefined, repaired: deemed ? calc.base?.repaired : undefined,
+  };
   return {
     ...card,
     received: { iso: receivedIso, country, postedIso: posted },
-    deadline: { ...card.deadline, value: r.safeIso, confidence: r.rule.verified ? 'medium' : 'low', snippet: calc.ruleSnippet, note: undefined, calc: { ...calc, base, resultIso: r.safeIso } },
+    deadline: { ...card.deadline, value: r.safeIso, confidence: r.rule.verified ? 'medium' : 'low', snippet: calc.ruleSnippet, note: startDateWarning(base) || undefined, calc: { ...calc, base, resultIso: r.safeIso } },
   };
 }

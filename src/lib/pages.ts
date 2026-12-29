@@ -1,8 +1,9 @@
 // Multi-page documents: each photo is OCR'd on its own, the texts are combined (in page order) and the card is
 // re-extracted from the combined text. Values the user edited are kept. Snippets are mapped back to their page.
-import type { ActionCard, Lang, PageText } from './types';
+import type { ActionCard, Lang, PageText, ReadLang } from './types';
 import { extractRules, regenerateActions } from './extract';
 import { cleanOcr } from './extract/normalize';
+import { guessLanguage, ruleLang, withReadLanguage } from './readlang';
 import type { PayQr } from './payqr';
 
 export async function readPageQr(image: ImageBitmap | HTMLImageElement, limited: boolean): Promise<PayQr | null> {
@@ -10,13 +11,16 @@ export async function readPageQr(image: ImageBitmap | HTMLImageElement, limited:
   return import('./payqr').then(m => m.decodeQrFromImage(image)).catch(() => null);
 }
 
-export function extractPages(pages: PageText[], userLanguage: Lang, docLanguage: Lang | null, qr?: PayQr | null): ActionCard {
+export function extractPages(pages: PageText[], userLanguage: Lang, docLanguage: ReadLang | null, qr?: PayQr | null, ocrLanguage?: ReadLang | null): ActionCard {
+  const digital = pages.filter(p => p.confidence === 100);
   // Preserve digital text even when scanned pages lower the document average.
   const card = extractRules(combinePages(pages), {
-    userLanguage, docLanguage, ocrConfidence: combinedConfidence(pages),
-    repairYears: !pages.some(p => p.confidence === 100),
+    userLanguage, docLanguage: ruleLang(docLanguage), ocrConfidence: combinedConfidence(pages),
+    repairYears: !digital.length,
   });
-  return { ...card, pages, payQr: qr ?? undefined };
+  // Digital PDF pages bypass OCR. Use the same detector without loading the OCR worker.
+  const reading = docLanguage ?? ocrLanguage ?? (digital.length ? guessLanguage(combinePages(digital)) : null);
+  return withReadLanguage({ ...card, pages, payQr: qr ?? undefined }, reading);
 }
 
 export const pagesOf = (card: ActionCard): PageText[] => card.pages?.length ? card.pages : [{ text: card.ocrText, confidence: card.ocrConfidence }];
@@ -38,7 +42,7 @@ export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
     received: prev.received, payQr: prev.payQr ?? next.payQr, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
   if (prev.docLanguage.edited) out.docLanguage = prev.docLanguage;
   if (prev.docType.edited) out.docType = prev.docType;
-  if (prev.deadline.edited || (prev.received && prev.deadline.calc?.anchor === 'receipt')) out.deadline = prev.deadline;
+  if (prev.deadline.edited || prev.deadline.selected || (prev.received && prev.deadline.calc?.anchor === 'receipt')) out.deadline = prev.deadline;
   if (prev.amount.edited) out.amount = prev.amount;
   if (prev.reference.edited) out.reference = prev.reference;
   if (prev.iban?.edited) out.iban = prev.iban;

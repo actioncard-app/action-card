@@ -1,7 +1,11 @@
 /** Fold one character to lowercase ASCII-ish form while keeping a 1:1 length mapping. */
 // letters without a Unicode decomposition that OCR produces for i/l/o/d
-const FOLD_EXTRA: Record<string, string> = { 'ı': 'i', 'ł': 'l', 'Ł': 'l', 'ø': 'o', 'Ø': 'o', 'đ': 'd', 'Đ': 'd', 'İ': 'i' };
+const FOLD_EXTRA: Record<string, string> = { '٫': '.', '٬': ',', 'ı': 'i', 'ł': 'l', 'Ł': 'l', 'ø': 'o', 'Ø': 'o', 'đ': 'd', 'Đ': 'd', 'İ': 'i' };
 function foldChar(c: string): string {
+  // Keep the printed digits in full text and snippets, map them 1:1 for numeric rules.
+  if (c >= '٠' && c <= '٩') return String(c.charCodeAt(0) - 0x660);
+  if (c >= '۰' && c <= '۹') return String(c.charCodeAt(0) - 0x6f0);
+  if (c >= '०' && c <= '९') return String(c.charCodeAt(0) - 0x966);
   if (FOLD_EXTRA[c]) return FOLD_EXTRA[c];
   const f = c.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   if (f.length === 1) return f;
@@ -41,14 +45,15 @@ const EDGE_JUNK = /^(?:[|!¦\]\[{}_~«»•*¬°^\\/]+\s+)+|(?:\s+[|!¦\]\[{}_~�
 
 /**
  * OCR junk filter for one line: strip stray edge symbols ("| Total 225€ ]" -> "Total 225€") and blank out lines
- * that carry no readable content (no word of 3+ letters and no digit, e.g. "ï j", "| -\"", "/").
+ * that carry no readable content (e.g. "ï j", "| -\"", "/").
  */
 export function dejunkLine(line: string): string {
   const t = line.replace(EDGE_JUNK, '').trim();
   if (!t) return '';
-  if (!/\p{L}{3,}|\d/u.test(t)) return '';
+  // A single Han character can be a word. Vowel signs and other combining marks belong to their letters.
+  if (!/\p{Nd}|\p{Script=Han}|\p{L}[\p{L}\p{M}]{2,}/u.test(t)) return '';
   // mostly symbols (e.g. "-~=_'.,|") with a lone short token
-  const good = (t.match(/[\p{L}\d]/gu) ?? []).length;
+  const good = (t.match(/[\p{L}\p{M}\p{Nd}]/gu) ?? []).length;
   if (good / t.replace(/\s/g, '').length < 0.4 && t.length > 4) return '';
   return t;
 }

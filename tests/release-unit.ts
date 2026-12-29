@@ -8,6 +8,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { Capacitor } from '@capacitor/core';
 import { enableAppLock, loadAppLock, resetForgottenPin } from '../src/lib/applock';
 import { linesToText } from '../src/lib/vision';
+import { cleanOcr } from '../src/lib/extract/normalize';
+import { LANG_SAMPLES } from '../src/lib/lang-samples';
+import { localDateIso } from '../src/lib/renewals';
 import { findDates } from '../src/lib/extract/dates';
 
 // Check literals and dynamic RegExp patterns, including modules outside the startup path.
@@ -24,6 +27,16 @@ const invoice = [box('123', .1), box('المبلغ', .7), box('Total', .1, .2), 
 assert.equal(linesToText(invoice, 'ar'), 'المبلغ   123\nTotal   123');
 assert.equal(linesToText(invoice), linesToText(invoice, 'ar'));
 assert.equal(linesToText([box('42', .1), box('סכום', .7)]), 'סכום   42');
+
+const rtlRow = (...parts: string[]) => linesToText(parts.map((part, i) => box(part, i / parts.length)), 'ar');
+const splitAmount = rtlRow('EUR', '12', '345,67', 'المبلغ');
+assert.equal(splitAmount, 'المبلغ   EUR   12   345,67');
+const splitDate = rtlRow('03', '/', '04', '/', '2027', 'التاريخ');
+assert.equal(findDates(cleanOcr(splitDate))[0].iso, '2027-04-03');
+assert.equal(rtlRow('١٢', '٣٤٥', 'المبلغ', 'AC', '123', 'رقم'), 'رقم   AC   123   المبلغ   ١٢   ٣٤٥');
+const scripts = '姓名\n张三\n你好\nराशि\nहिंदी\n١٢/٠٣/٢٠٢٧';
+assert.equal(cleanOcr(scripts), scripts);
+assert.equal(findDates(scripts)[0].iso, '2027-03-12');
 
 const records = new Map<string, string>();
 let reloads = 0;
@@ -175,11 +188,11 @@ const { applyReceived } = await import('../src/lib/receipt');
 const { selectDeadline } = await import('../src/lib/extract/dates');
 const { normalizeEn } = await import('../src/lib/tts/en-normalize');
 const { parseManualAmount } = await import('../src/lib/saved');
-const { moneyDirection } = await import('../src/lib/trust');
+const { moneyDirection, needsChecking, glossTerms } = await import('../src/lib/trust');
 const { summaryParts } = await import('../src/lib/summary');
 const { summaryText } = await import('../src/lib/share');
-const { paymentDefaults, makeEpcPayload, parsePaymentQr } = await import('../src/lib/payqr');
-const { PaymentBox } = await import('../src/components/V2Panels');
+const { paymentDefaults, makeEpcPayload, parsePaymentQr, paymentMismatch } = await import('../src/lib/payqr');
+const { PaymentBox, ReceivedBox } = await import('../src/components/V2Panels');
 const { default: CardView } = await import('../src/components/CardView');
 const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
@@ -190,6 +203,51 @@ const renderCard = (card: Card) => renderToStaticMarkup(createElement(CardView, 
 }));
 const share = (card: Card) => summaryText(card, 'Bill', String, String);
 assert.equal(scan('Montant à payer : 1\u202f234,56 €').amount.value?.amount, 1234.56);
+assert.equal(scan(splitAmount).amount.value?.amount, 12345.67);
+assert.equal(scan('Amount due: €١٬٢٣٤٫٥٦').amount.value?.amount, 1234.56);
+for (const [raw, amount] of [['CHF 1’234.56', 1234.56], ["1'234.50 CHF", 1234.5], ['€1,23,456.78', 123456.78], ['12,34,56,789.01 EUR', 123456789.01]] as const) {
+  assert.equal(scan('Amount due: ' + raw).amount.value?.amount, amount, raw);
+}
+assert.equal(paymentDefaults(scan('Amount due: €1,23,456.78')).amount, '123456.78');
+for (const raw of ['CHF 1’23.45', "1'23.45 CHF", '€1,23,45.67', '1,23,45.67 EUR', '€50.0001', '12.3456 EUR']) {
+  assert.deepEqual(scan('Amount due: ' + raw).amountsSeen, [], raw);
+}
+for (const line of ['Amount due: €50.00 CR', 'Balance due: (€50.00)', 'Total: (50.00 EUR)', 'Amount due: €50.00−', 'Amount due: 50.00 EUR-', 'Credit balance: €50', 'Amount due: €50 credit']) {
+  const bill = scan('Energy bill\n' + line);
+  assert.equal(bill.amount.value, null, line);
+  assert.doesNotMatch(bill.nextAction.text, /\bpay\b/i);
+  assert.equal(paymentDefaults(bill).amount, '');
+}
+const legacyCredit = scan('Energy bill\nAmount due: €50.00 CR');
+legacyCredit.amount = { value: { amount: 50, currency: 'EUR' }, snippet: 'Amount due: €50.00 CR', confidence: 'high' };
+assert.equal(paymentDefaults(legacyCredit).amount, '');
+const refund = scan('Your flight was cancelled\nFull refund: €250.00');
+assert.equal(moneyDirection(refund).value, 'refund');
+assert.equal(paymentDefaults(refund).amount, '');
+assert.equal(paymentDefaults({ ...refund, amount: { ...refund.amount, value: { amount: 251, currency: 'EUR' }, edited: true } }).amount, '');
+for (const [missing, unnecessary] of [
+  ['No payment received', 'No payment is required'],
+  ['Bisher haben wir keine Zahlung erhalten', 'Keine Zahlung erforderlich'],
+  ['Aucun paiement reçu', 'Aucun paiement n’est requis'],
+  ['Ningún pago recibido', 'No se requiere ningún pago'],
+  ['Nessun pagamento ricevuto', 'Nessun pagamento richiesto'],
+  ['Nenhum pagamento recebido', 'Não é necessário nenhum pagamento'],
+]) {
+  const demand = scan(`Inkasso\n${missing}.\nGesamtforderung: 70,00 €\nBitte zahlen Sie bis 01.03.2027.`);
+  assert.equal(moneyDirection(demand).noPayment, null, missing);
+  assert.equal(moneyDirection(demand).value, 'pay', missing);
+  assert.ok(!glossTerms(missing).some(([, concept]) => concept === 'g_no_payment'));
+  const notice = scan(`Amount due: €70.00\n${unnecessary}`);
+  assert.equal(moneyDirection(notice).noPayment, cleanOcr(unnecessary));
+  assert.equal(paymentDefaults(notice).amount, '');
+}
+assert.equal(scan('Account balance: 0\nLast payment: $80.00').amount.value?.amount, 0);
+for (const history of ['Last payment', 'Previous payment', 'Letzte Zahlung', 'Dernier paiement', 'Último pago', 'Ultimo pagamento', 'Último pagamento']) {
+  const bill = scan(`Energy bill\nAccount balance: $0.00\n${history}: $80.00`);
+  assert.equal(bill.amount.value?.amount, 0, history);
+  assert.equal(moneyDirection(bill).value, 'unclear');
+}
+assert.equal(scan('Previous payment: €80.00\nTotal: €0').amount.value?.amount, 0);
 for (const line of ['Amount due: -€50.00', 'Balance: -50.00', 'Amount due: -35.00 €', 'Amount due: − 35.00 €']) {
   assert.equal(scan(line).amount.value, null, line);
 }
@@ -235,12 +293,83 @@ for (const raw of ['1.234,56', '1,234.56']) assert.equal(parseManualAmount(raw),
 assert.equal(parseManualAmount('1,234'), 1234);
 assert.equal(parseManualAmount('1.23.4'), null);
 
+assert.deepEqual(makeEpcPayload({ ...form, amount: parseManualAmount('0.00'), currency: 'EUR' }), { error: 'pq_err_amount' });
+const epc = parsePaymentQr(generated.payload)!;
+const printed = { amount: 84, currency: 'CHF' };
+assert.ok(paymentMismatch(epc, epc.iban, printed));
+assert.ok(!paymentMismatch(epc, epc.iban, { ...printed, currency: ' eur ' }));
+assert.ok(!paymentMismatch(epc, epc.iban, { ...printed, currency: '' }));
+const swissBill = scan('Amount due: CHF 84.00\nIBAN: ' + epc.iban);
+assert.match(renderToStaticMarkup(createElement(PaymentBox, { card: { ...swissBill, payQr: epc } })), /pay-qr-mismatch/);
+for (const raw of ['0', '-1', 'NaN', 'Infinity', '9'.repeat(310)]) {
+  const swiss = ['SPC', '0200', '1', epc.iban, ...Array(14).fill(''), raw, 'EUR'].join('\n');
+  for (const qr of [parsePaymentQr(swiss)!, parsePaymentQr(generated.payload.replace('EUR84.00', 'EUR' + raw))!]) {
+    assert.equal(qr.amount, null, raw);
+    assert.ok(paymentMismatch(qr, epc.iban, updated.amount.value), raw);
+  }
+}
+assert.ok(!paymentMismatch(parsePaymentQr(generated.payload.replace('EUR84.00', ''))!, epc.iban, updated.amount.value));
+
+for (const [language, text] of Object.entries(LANG_SAMPLES)) {
+  const autoPdf = extractPages([{ text, confidence: 100 }], 'en', null);
+  assert.equal(autoPdf.readLanguage, language);
+  assert.equal(autoPdf.docLanguage.value, null);
+}
+const russian = { text: LANG_SAMPLES.ru, confidence: 100 };
+assert.equal(extractPages([russian], 'en', 'de').docLanguage.value, 'de');
+assert.equal(extractPages([russian], 'en', null, null, 'uk').readLanguage, 'uk');
+
 const digital = { text: 'Issued 2022-01-15\nEffective 2022-02-01\nExpires on 2028-02-01', confidence: 100 };
 const extra = { text: 'Unrelated page', confidence: 85 };
 const pdf = extractPages([digital], 'en', 'en');
 assert.equal(pdf.deadline.value, '2028-02-01');
 assert.equal(addPage(pdf, extra, 'en').deadline.value, '2028-02-01');
+for (const label of ['Expires on', 'Valid until', 'Contract end date:']) {
+  const longTerm = extractRules(digital.text.replace('Expires on', label), { userLanguage: 'en', ocrConfidence: 95 });
+  assert.equal(longTerm.deadline.value, '2028-02-01', label);
+  assert.ok(!needsChecking(longTerm).includes('chk_date_repaired'));
+}
+const response = scan('Date: 2027-02-10\nRespond within 14 days of receipt.\nAppointment: 2027-04-01');
+assert.equal(response.deadline.calc?.anchor, 'receipt');
+assert.equal(response.deadline.value, '2027-02-24');
+assert.equal(response.otherDeadlines?.[0].kind, 'appointment');
+const uncertain = scan('Date: 03/04/2027\nPay within 14 days of the date of this letter.');
+assert.ok(uncertain.deadline.calc?.base?.ambiguous);
+assert.match(uncertain.deadline.note!, /ambiguous/);
+assert.ok(needsChecking(uncertain).includes('chk_date_ambiguous'));
+const repaired = scan('Date: 2076-01-10\nPeriod 2026-01-02 to 2026-01-08\nPay within 10 days of the date of this letter.');
+assert.match(repaired.deadline.calc?.base?.repaired!, /2076/);
+assert.ok(needsChecking(repaired).includes('chk_date_repaired'));
+const event = scan('Arrival: 03/04/2027\nCancel 48 hours before arrival.');
+assert.ok(needsChecking(event).includes('chk_date_ambiguous'));
+
+const twoRules = scan('Date: 2027-02-10\nPay by 2027-03-01.\nRespond within 30 days of receipt.');
+const selected = { ...twoRules, deadline: selectDeadline(twoRules.otherDeadlines![0]) };
+const receiptBox = (card: Card) => renderToStaticMarkup(createElement(ReceivedBox, { card, onChange() {} }));
+assert.ok(!selected.deadline.edited);
+assert.match(receiptBox(selected), /received-date/);
+assert.equal(receiptBox({ ...selected, deadline: { ...selected.deadline, edited: true } }), '');
+assert.equal(applyReceived(selected, '2027-02-12', 'FR').deadline.value, '2027-03-14');
+assert.equal(addPage(selected, extra, 'en').deadline.calc?.anchor, 'receipt');
+const oldZone = process.env.TZ;
+try {
+  process.env.TZ = 'Asia/Kolkata';
+  assert.equal(localDateIso(new Date('2027-01-01T19:00Z')), '2027-01-02');
+  process.env.TZ = 'America/New_York';
+  assert.equal(localDateIso(new Date('2027-01-01T02:00Z')), '2026-12-31');
+  // At least one of these zones is on a different calendar date from UTC.
+  for (const zone of ['Pacific/Honolulu', 'Pacific/Kiritimati']) {
+    process.env.TZ = zone;
+    assert.ok(receiptBox(selected).includes(`max="${localDateIso()}"`));
+  }
+} finally {
+  if (oldZone === undefined) delete process.env.TZ;
+  else process.env.TZ = oldZone;
+}
 const letter = scan('Date: 01/03/2027\nRespond within 14 days of receipt.');
+const deemedReceipt = applyReceived({ ...letter, docType: { ...letter.docType, value: 'tax_office' } }, '2027-03-05', 'DE');
+assert.ok(needsChecking(deemedReceipt).includes('chk_date_ambiguous'));
+assert.ok(!needsChecking(applyReceived(letter, '2027-03-05', 'FR')).includes('chk_date_ambiguous'));
 const nowMs = Date.UTC(2027, 0, 1);
 const activePro = { productIdentifier: PRO_PRODUCT_ID, expirationDate: new Date(nowMs + 1000).toISOString() };
 assert.equal(entitlementExpiry([activePro], nowMs), nowMs + 1000);

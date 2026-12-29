@@ -2,7 +2,7 @@
 // All offline and rule-based. Everything here is derived from the card (OCR text + extracted fields) at render time,
 // so it also works for cards saved before this existed. It never guesses: no keyword evidence means "unclear".
 import type { ActionCard, Confidence } from './types';
-import { findAmounts, noPaymentMatch, paymentRuledOut } from './extract/money';
+import { findAmounts, noPaymentMatch, paymentRuledOut, REFUND_CUE } from './extract/money';
 import { pagesOf } from './pages';
 import type { Key } from './i18n';
 
@@ -16,7 +16,7 @@ const words = (list: string[]) => new RegExp(`(?:^|[^a-z])(?:${list.map((w) => f
 
 // Keywords per direction (folded: lower case, no accents). Stems end without a word boundary on purpose (erstatt*).
 const KW: Record<Exclude<Direction, 'unclear'>, RegExp> = {
-  refund: words(['refund', 'reimburse', 'repaid', 'compensation', 'rembours', 'indemnisation', 'erstatt', 'ruckerstatt', 'entschadigung', 'gutschrift', 'reembols', 'compensacion', 'devolucion', 'rimbors', 'compensazion', 'indennizz', 'devolucao', 'indemnizacao', 'compensacao', 'estorno']),
+  refund: REFUND_CUE,
   deposit: words(['deposit', 'security deposit', 'kaution', 'mietkaution', 'caution', 'depot de garantie', 'fianza', 'deposito cauzionale', 'cauzione', 'caucao', 'garantia locaticia']),
   fee: words(['cancellation fee', 'penalty', 'will be charged', 'be charged', 'stornogebuhr', 'storno', 'berechnen wir', 'in rechnung', 'frais d\'annulation', 'penalite', 'sera facture', 'factur', 'gastos de cancelacion', 'penalizacion', 'se cobrar', 'penale', 'addebit', 'penalidade', 'sera cobrad', 'taxa de cancelamento']),
   pay: words(['pay', 'payment', 'amount due', 'total due', 'payable', 'zahl', 'bezahl', 'uberweis', 'verwarnungsgeld', 'bussgeld', 'gesamtbetrag', 'payer', 'payez', 'paiement', 'a regler', 'reglement', 'amende', 'timbre', 'pagar', 'pago', 'abonar', 'abonarse', 'importe a pagar', 'multa', 'pagare', 'pagamento', 'versamento', 'sanzione', 'coima', 'liquidar', 'gesamtforderung', 'rechnungsbetrag', 'lastschrift', 'total factura', 'importe factura']),
@@ -87,8 +87,8 @@ export function needsChecking(card: ActionCard, dir = moneyDirection(card)): Che
     else if (!dl.value) out.push('chk_no_deadline');
     else {
       if (dl.calc?.anchor === 'receipt') out.push('chk_from_receipt');
-      if (/misread/.test(dl.note ?? '')) out.push('chk_date_repaired');
-      if (/ambiguous/.test(dl.note ?? '')) out.push('chk_date_ambiguous');
+      if (dl.calc?.base?.repaired || /misread/.test(dl.note ?? '')) out.push('chk_date_repaired');
+      if (dl.calc?.base?.ambiguous || /ambiguous/.test(dl.note ?? '')) out.push('chk_date_ambiguous');
       if (dl.kind === 'appointment') out.push('chk_appointment');
       if (dl.confidence === 'low' && !out.includes('chk_from_receipt') && !out.includes('chk_date_repaired')) out.push('chk_deadline_guess');
     }
@@ -110,15 +110,15 @@ export function needsChecking(card: ActionCard, dir = moneyDirection(card)): Che
 export type Concept = 'g_pay' | 'g_transfer' | 'g_by' | 'g_at_latest' | 'g_deadline' | 'g_within' | 'g_days' | 'g_refund' | 'g_deposit' | 'g_fine' | 'g_fee' | 'g_penalty' | 'g_cancel' | 'g_reference' | 'g_total' | 'g_amount' | 'g_return' | 'g_signed' | 'g_documents' | 'g_appointment' | 'g_expiry' | 'g_no_payment' | 'g_compensation' | 'g_charged' | 'g_before' | 'g_from_date' | 'g_rent' | 'g_contest';
 const GLOSSARY: [string, Concept][] = [
   // de
-  ['überweisen', 'g_transfer'], ['zahlen', 'g_pay'], ['zahlbar', 'g_pay'], ['bis zum', 'g_by'], ['spätestens', 'g_at_latest'], ['frist', 'g_deadline'], ['innerhalb von', 'g_within'], ['tagen', 'g_days'], ['erstattung', 'g_refund'], ['kaution', 'g_deposit'], ['verwarnungsgeld', 'g_fine'], ['bußgeld', 'g_fine'], ['gebühr', 'g_fee'], ['stornogebühr', 'g_penalty'], ['storno', 'g_cancel'], ['aktenzeichen', 'g_reference'], ['gesamtbetrag', 'g_total'], ['betrag', 'g_amount'], ['zurücksenden', 'g_return'], ['unterschrieben', 'g_signed'], ['unterlagen', 'g_documents'], ['termin', 'g_appointment'], ['verwendbar bis', 'g_expiry'], ['keine zahlung', 'g_no_payment'], ['entschädigung', 'g_compensation'], ['vor', 'g_before'], ['ab dem datum', 'g_from_date'], ['miete', 'g_rent'], ['einspruch', 'g_contest'],
+  ['überweisen', 'g_transfer'], ['zahlen', 'g_pay'], ['zahlbar', 'g_pay'], ['bis zum', 'g_by'], ['spätestens', 'g_at_latest'], ['frist', 'g_deadline'], ['innerhalb von', 'g_within'], ['tagen', 'g_days'], ['erstattung', 'g_refund'], ['kaution', 'g_deposit'], ['verwarnungsgeld', 'g_fine'], ['bußgeld', 'g_fine'], ['gebühr', 'g_fee'], ['stornogebühr', 'g_penalty'], ['storno', 'g_cancel'], ['aktenzeichen', 'g_reference'], ['gesamtbetrag', 'g_total'], ['betrag', 'g_amount'], ['zurücksenden', 'g_return'], ['unterschrieben', 'g_signed'], ['unterlagen', 'g_documents'], ['termin', 'g_appointment'], ['verwendbar bis', 'g_expiry'], ['entschädigung', 'g_compensation'], ['vor', 'g_before'], ['ab dem datum', 'g_from_date'], ['miete', 'g_rent'], ['einspruch', 'g_contest'],
   // fr
-  ['payer', 'g_pay'], ['payez', 'g_pay'], ['paiement', 'g_pay'], ['virement', 'g_transfer'], ['avant le', 'g_by'], ['au plus tard', 'g_at_latest'], ['délai', 'g_deadline'], ['dans un délai de', 'g_within'], ['jours', 'g_days'], ['remboursement', 'g_refund'], ['dépôt de garantie', 'g_deposit'], ['amende', 'g_fine'], ['frais', 'g_fee'], ['pénalité', 'g_penalty'], ['annulation', 'g_cancel'], ['référence', 'g_reference'], ['total', 'g_total'], ['montant', 'g_amount'], ['renvoyer', 'g_return'], ['signé', 'g_signed'], ['pièces', 'g_documents'], ['rendez-vous', 'g_appointment'], ['à utiliser avant', 'g_expiry'], ['aucun paiement', 'g_no_payment'], ['indemnisation', 'g_compensation'], ['facturé', 'g_charged'], ['facturée', 'g_charged'], ['loyer', 'g_rent'], ['contester', 'g_contest'],
+  ['payer', 'g_pay'], ['payez', 'g_pay'], ['paiement', 'g_pay'], ['virement', 'g_transfer'], ['avant le', 'g_by'], ['au plus tard', 'g_at_latest'], ['délai', 'g_deadline'], ['dans un délai de', 'g_within'], ['jours', 'g_days'], ['remboursement', 'g_refund'], ['dépôt de garantie', 'g_deposit'], ['amende', 'g_fine'], ['frais', 'g_fee'], ['pénalité', 'g_penalty'], ['annulation', 'g_cancel'], ['référence', 'g_reference'], ['total', 'g_total'], ['montant', 'g_amount'], ['renvoyer', 'g_return'], ['signé', 'g_signed'], ['pièces', 'g_documents'], ['rendez-vous', 'g_appointment'], ['à utiliser avant', 'g_expiry'], ['indemnisation', 'g_compensation'], ['facturé', 'g_charged'], ['facturée', 'g_charged'], ['loyer', 'g_rent'], ['contester', 'g_contest'],
   // es
-  ['pagar', 'g_pay'], ['pago', 'g_pay'], ['transferencia', 'g_transfer'], ['antes del', 'g_by'], ['a más tardar', 'g_at_latest'], ['plazo', 'g_deadline'], ['en un plazo de', 'g_within'], ['días', 'g_days'], ['reembolso', 'g_refund'], ['fianza', 'g_deposit'], ['multa', 'g_fine'], ['tasa', 'g_fee'], ['penalización', 'g_penalty'], ['cancelación', 'g_cancel'], ['expediente', 'g_reference'], ['importe', 'g_amount'], ['devolver', 'g_return'], ['firmada', 'g_signed'], ['documentos', 'g_documents'], ['cita', 'g_appointment'], ['caducidad', 'g_expiry'], ['ningún pago', 'g_no_payment'], ['compensación', 'g_compensation'], ['renta', 'g_rent'], ['recurrir', 'g_contest'],
+  ['pagar', 'g_pay'], ['pago', 'g_pay'], ['transferencia', 'g_transfer'], ['antes del', 'g_by'], ['a más tardar', 'g_at_latest'], ['plazo', 'g_deadline'], ['en un plazo de', 'g_within'], ['días', 'g_days'], ['reembolso', 'g_refund'], ['fianza', 'g_deposit'], ['multa', 'g_fine'], ['tasa', 'g_fee'], ['penalización', 'g_penalty'], ['cancelación', 'g_cancel'], ['expediente', 'g_reference'], ['importe', 'g_amount'], ['devolver', 'g_return'], ['firmada', 'g_signed'], ['documentos', 'g_documents'], ['cita', 'g_appointment'], ['caducidad', 'g_expiry'], ['compensación', 'g_compensation'], ['renta', 'g_rent'], ['recurrir', 'g_contest'],
   // it
-  ['pagare', 'g_pay'], ['pagamento', 'g_pay'], ['bonifico', 'g_transfer'], ['entro il', 'g_by'], ['entro', 'g_within'], ['scadenza', 'g_deadline'], ['giorni', 'g_days'], ['rimborso', 'g_refund'], ['cauzione', 'g_deposit'], ['sanzione', 'g_fine'], ['penale', 'g_penalty'], ['cancellazione', 'g_cancel'], ['addebitata', 'g_charged'], ['riferimento', 'g_reference'], ['totale', 'g_total'], ['importo', 'g_amount'], ['restituire', 'g_return'], ['firmato', 'g_signed'], ['documenti', 'g_documents'], ['appuntamento', 'g_appointment'], ['nessun pagamento', 'g_no_payment'], ['indennizzo', 'g_compensation'], ['affitto', 'g_rent'], ['ricorso', 'g_contest'],
+  ['pagare', 'g_pay'], ['pagamento', 'g_pay'], ['bonifico', 'g_transfer'], ['entro il', 'g_by'], ['entro', 'g_within'], ['scadenza', 'g_deadline'], ['giorni', 'g_days'], ['rimborso', 'g_refund'], ['cauzione', 'g_deposit'], ['sanzione', 'g_fine'], ['penale', 'g_penalty'], ['cancellazione', 'g_cancel'], ['addebitata', 'g_charged'], ['riferimento', 'g_reference'], ['totale', 'g_total'], ['importo', 'g_amount'], ['restituire', 'g_return'], ['firmato', 'g_signed'], ['documenti', 'g_documents'], ['appuntamento', 'g_appointment'], ['indennizzo', 'g_compensation'], ['affitto', 'g_rent'], ['ricorso', 'g_contest'],
   // pt
-  ['pagar', 'g_pay'], ['pagamento', 'g_pay'], ['até', 'g_by'], ['prazo', 'g_deadline'], ['no prazo de', 'g_within'], ['dias', 'g_days'], ['reembolso', 'g_refund'], ['caução', 'g_deposit'], ['coima', 'g_fine'], ['taxa', 'g_fee'], ['penalidade', 'g_penalty'], ['cancelamento', 'g_cancel'], ['referência', 'g_reference'], ['valor', 'g_amount'], ['devolver', 'g_return'], ['assinado', 'g_signed'], ['documentos', 'g_documents'], ['agendamento', 'g_appointment'], ['validade', 'g_expiry'], ['nenhum pagamento', 'g_no_payment'], ['indemnização', 'g_compensation'], ['renda', 'g_rent'], ['contestar', 'g_contest'],
+  ['pagar', 'g_pay'], ['pagamento', 'g_pay'], ['até', 'g_by'], ['prazo', 'g_deadline'], ['no prazo de', 'g_within'], ['dias', 'g_days'], ['reembolso', 'g_refund'], ['caução', 'g_deposit'], ['coima', 'g_fine'], ['taxa', 'g_fee'], ['penalidade', 'g_penalty'], ['cancelamento', 'g_cancel'], ['referência', 'g_reference'], ['valor', 'g_amount'], ['devolver', 'g_return'], ['assinado', 'g_signed'], ['documentos', 'g_documents'], ['agendamento', 'g_appointment'], ['validade', 'g_expiry'], ['indemnização', 'g_compensation'], ['renda', 'g_rent'], ['contestar', 'g_contest'],
   // en
   ['pay', 'g_pay'], ['payment', 'g_pay'], ['refund', 'g_refund'], ['deposit', 'g_deposit'], ['fine', 'g_fine'], ['fee', 'g_fee'], ['penalty', 'g_penalty'], ['cancellation', 'g_cancel'], ['reference', 'g_reference'], ['no later than', 'g_at_latest'], ['within', 'g_within'], ['by', 'g_by'], ['return', 'g_return'], ['signed', 'g_signed'], ['appointment', 'g_appointment'], ['expiry', 'g_expiry'], ['compensation', 'g_compensation'], ['charged', 'g_charged'], ['before', 'g_before'], ['rent', 'g_rent'], ['appeal', 'g_contest'],
 ];
@@ -129,6 +129,11 @@ const GL = GLOSSARY.map(([w, c]) => [w, c, new RegExp(`(?:^|[^\\p{L}])${w.replac
 export function glossTerms(snippet: string | null | undefined): [string, Concept][] {
   if (!snippet) return [];
   const found: { at: number; end: number; word: string; c: Concept }[] = [];
+  const np = noPaymentMatch(snippet);
+  if (np) {
+    const end = np.index + np[0].length;
+    found.push({ at: np.index, end, word: snippet.slice(np.index, end), c: 'g_no_payment' });
+  }
   for (const [w, c, re] of GL) {
     const m = re.exec(snippet);
     if (!m) continue;

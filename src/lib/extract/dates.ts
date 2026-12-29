@@ -110,7 +110,7 @@ export function findDates(text: string, opts: { englishUS?: boolean; repairYears
     const mo = MONTH_MAP.get(m[1])!, y = +m[2];
     push({ iso: iso(y, mo, lastDay(y, mo)), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'month', ambiguous: false });
   }
-  if (opts.repairYears !== false) repairYears(out);
+  if (opts.repairYears !== false) repairYears(out, f);
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -118,7 +118,7 @@ export function findDates(text: string, opts: { englishUS?: boolean; repairYears
  * A year far from the document's usual year ("2076" on a letter full of 2026 dates) is most likely an OCR digit
  * misread. If exactly one one-digit correction lands near the usual year, use it and flag the date as repaired.
  */
-function repairYears(cands: DateCand[]) {
+function repairYears(cands: DateCand[], f: string) {
   const years = cands.map((c) => +c.iso.slice(0, 4));
   const count = new Map<number, number>();
   for (const y of years) count.set(y, (count.get(y) ?? 0) + 1);
@@ -127,6 +127,9 @@ function repairYears(cands: DateCand[]) {
   for (const c of cands) {
     const y = +c.iso.slice(0, 4);
     if (Math.abs(y - anchor) <= 5) continue;
+    // An explicitly labelled end date can legitimately be many years after issue.
+    const label = nearestCueBefore(f, c.start, reExpiry, 60);
+    if (label && /^[^0-9;!?]*$/.test(f.slice(label.start, c.start))) continue;
     const fixes = [...new Set(oneDigitVariants(String(y)).map(Number).filter((v) => v >= anchor - 1 && v <= anchor + 3))];
     if (fixes.length !== 1) continue;
     const [, mo, d] = c.iso.split('-').map(Number);
@@ -139,9 +142,9 @@ function repairYears(cands: DateCand[]) {
 // ---- deadline cues (folded) ----
 const DEADLINE_CUES = [
   // en
-  'until', 'by', 'before', 'no later than', 'not later than', 'due', 'due date', 'due by', 'deadline', 'payable by', 'pay by', 'expires', 'expires on', 'within', 'latest',
+  'until', 'by', 'before', 'no later than', 'not later than', 'due', 'due date', 'due by', 'deadline', 'payable by', 'pay by', 'latest',
   // de
-  'bis', 'bis zum', 'bis spatestens', 'spatestens', 'spatestens am', 'spatestens bis', 'zahlbar bis', 'frist', 'zahlungsfrist', 'fallig am', 'fallig', 'innerhalb',
+  'bis', 'bis zum', 'bis spatestens', 'spatestens', 'spatestens am', 'spatestens bis', 'zahlbar bis', 'frist', 'zahlungsfrist', 'fallig am', 'fallig',
   // fr
   'avant', 'avant le', 'au plus tard', 'au plus tard le', 'jusqu\'au', 'jusqu au', 'date limite', 'd\'ici le', 'echeance', 'a regler avant', 'delai',
   // es
@@ -153,7 +156,12 @@ const DEADLINE_CUES = [
   // v1: utility / direct-debit dates (from the v1 tuning docs)
   'fecha de cargo', 'fallig zum',
 ];
-const EXPIRY_CUES = ['exp', 'expiry', 'expiry date', 'use by', 'use before', 'best before', 'verwendbar bis', 'verw. bis', 'verw bis', 'haltbar bis', 'verfall', 'a utiliser avant', 'utiliser avant', 'peremption', 'date de peremption', 'cad', 'caducidad', 'fecha de caducidad', 'scad', 'scadenza', 'da usare entro', 'val', 'validade', 'prazo de validade', 'usar antes de'];
+const EXPIRY_CUES = [
+  'expires', 'expires on', 'expiration date', 'expiration', 'valid until', 'valid through', 'valid thru', 'valid to', 'validity period', 'validity', 'validity end',
+  'contract-end date', 'contract end date', 'contract end', 'contract ends', 'end of contract', 'end of the contract', 'lease ends', 'lease end date', 'contract expiry', 'validity end date', 'validity date',
+  'gultig bis', 'vertragsende', 'valable jusqu au', "valable jusqu'au", 'fin du contrat', 'valido hasta', 'fin del contrato',
+  'valido fino al', 'fine contratto', 'valido ate', 'fim do contrato',
+  'exp', 'expiry', 'expiry date', 'use by', 'use before', 'best before', 'verwendbar bis', 'verw. bis', 'verw bis', 'haltbar bis', 'verfall', 'a utiliser avant', 'utiliser avant', 'peremption', 'date de peremption', 'cad', 'caducidad', 'fecha de caducidad', 'scad', 'scadenza', 'da usare entro', 'val', 'validade', 'prazo de validade', 'usar antes de'];
 const WEAK_APPT_CUES = ['el dia', 'il giorno', 'o dia', 'le jour', 'on the day', 'am tag'];
 const APPOINTMENT_CUES = ['appointment', 'interview', 'scheduled for', 'termin', 'vorsprache', 'rendez-vous', 'convocation', 'cita', 'cita previa', 'appuntamento', 'colloquio', 'marcada para', 'entrevista', 'agendado para', 'agendada para'];
 const NEGATIVE_CUES = [
@@ -194,16 +202,19 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
   const scored: Scored[] = cands.map((c, i) => {
     // only look back to the previous date (a cue before an earlier date belongs to that date)
     const prevEnd = i > 0 ? cands[i - 1].end : 0;
-    const window = Math.min(90, c.start - prevEnd);
+    // Keep wrapped labels ("pay by\n2027-..."), but stop at a new sentence or labelled line.
+    const context = f.slice(Math.max(prevEnd, c.start - 90), c.start);
+    const clause = context.split(/[;!?]|\.\s+(?=\p{L})|\n(?=[^\n:]*:)/u).pop()!;
+    const window = clause.length;
     const dl = nearestCueBefore(f, c.start, reDeadline, window);
     const ex = nearestCueBefore(f, c.start, reExpiry, window);
     const ap = nearestCueBefore(f, c.start, reAppt, Math.min(window, 70));
     const wa = nearestCueBefore(f, c.start, reWeakAppt, Math.min(window, 20));
     const ng = nearestCueBefore(f, c.start, reNeg, Math.min(window, 40));
     let best: Scored = { c, score: 0, kind: 'deadline', dist: 999 };
-    if (dl) best = { c, score: 3 * prox(dl.dist), kind: 'deadline', cueStart: dl.start, dist: dl.dist, cue: dl.cue };
+    if (dl && (!ap || dl.start > ap.start)) best = { c, score: 3 * prox(dl.dist), kind: 'deadline', cueStart: dl.start, dist: dl.dist, cue: dl.cue };
     if (ex) {
-      const s = (docType === 'medicine_label' ? 3.2 : 1.5) * prox(ex.dist);
+      const s = (docType === 'medicine_label' || /^expires/.test(ex.cue) ? 3.2 : 1.5) * prox(ex.dist);
       if (s > best.score) best = { c, score: s, kind: 'expiry', cueStart: ex.start, dist: ex.dist, cue: ex.cue };
     }
     if (ap) {
@@ -254,7 +265,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
 }
 
 export function selectDeadline(d: OtherDeadline): ActionCard['deadline'] {
-  return { value: d.iso, kind: d.kind, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', edited: true };
+  return { value: d.iso, kind: d.kind, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', selected: true };
 }
 
 export function findDeadline(text: string, docType: DocType, docLang: string | null, repairYears = true): DeadlineResult {

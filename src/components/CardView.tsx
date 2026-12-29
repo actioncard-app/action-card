@@ -292,7 +292,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
             <ul>
               {card.otherDeadlines!.map((d, i) => (
                 <li key={i}>
-                  {d.iso && <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline(d), received: undefined })}>{t('use')}</button>}
+                  {(d.iso || d.calc?.anchor === 'receipt') && <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline(d), received: undefined })}>{t('use')}</button>}
                   <strong>{d.iso ? formatDate(d.iso, L) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, L))}` : ''}</span>
                 </li>
               ))}

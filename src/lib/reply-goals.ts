@@ -5,7 +5,7 @@ import { cardLang } from './types';
 import { uiLanguage } from './v11-copy';
 import { formatAmount, formatDate } from './templates';
 import { regenerateActions, statedAmount } from './extract';
-import { shiftIsoDate } from './renewals';
+import { localDateIso, shiftIsoDate } from './renewals';
 
 export interface ReplyGoalOption {
   id: ReplyGoal;
@@ -187,8 +187,5 @@ export function buildGoalReply(card: ActionCard, goal: ReplyGoal, userUiLang: st
 
 /** Compute a follow-up ISO date N days from a Date (local calendar date). */
 export function followUpDateIso(days: number, now = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return shiftIsoDate(`${y}-${m}-${d}`, days);
+  return shiftIsoDate(localDateIso(now), days);
 }

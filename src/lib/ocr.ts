@@ -8,11 +8,13 @@ import { simd } from 'wasm-feature-detect';
 import type { ReadLang } from './types';
 import { TESS_CODE, isRuleLang } from './types';
 import { detectLanguage, knownWordCount } from './extract/language';
-import { detectExtraLanguage, detectExtraStrong } from './extract/script';
+import { guessLanguage } from './readlang';
 import { cleanOcr } from './extract/normalize';
 import { loadBitmap, preprocessForOcr, drawScaled, turnCanvas } from './image';
 import { isNative } from './native';
 import { recoverDecimal, suspectAmountWord, type Box } from './decimaldot';
+
+export { guessLanguage };
 
 export interface OcrProgress { stage: string; progress: number }
 export interface OcrResult { text: string; confidence: number; language: ReadLang | null; languageAuto: boolean; preprocessed: HTMLCanvasElement; engine?: 'vision' | 'tesseract' }
@@ -84,15 +86,6 @@ function fixDroppedDecimals(text: string, words: { text: string; bbox: Box }[], 
     }
   } catch { /* keep the OCR text */ }
   return text;
-}
-
-/** Six rule languages first; if none is convincing, the extra reading languages (script, letters, function words). */
-export function guessLanguage(text: string): ReadLang | null {
-  const strong = detectExtraStrong(text);
-  if (strong) return strong;
-  const d = detectLanguage(text);
-  if (d.value && d.confidence !== 'low') return d.value;
-  return detectExtraLanguage(text) ?? d.value;
 }
 
 /**

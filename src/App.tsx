@@ -293,7 +293,7 @@ export default function App() {
           }
         } finally { URL.revokeObjectURL(url); }
       }
-      let card = withReadLanguage(extractPages(texts, cardLang(settings.userLanguage), ruleLang(settings.docLanguage), qr), settings.docLanguage === 'auto' ? pdfLang : settings.docLanguage);
+      let card = extractPages(texts, cardLang(settings.userLanguage), settings.docLanguage === 'auto' ? null : settings.docLanguage, qr, pdfLang);
       const note = [texts.every((x) => x.confidence === 100) ? t('pdf_text_layer') : '', limited && total > 1 ? t('core_pdf_first') : total > pages.length ? t('pdf_truncated', { n: pages.length, m: total }) : ''].filter(Boolean).join(' ');
       card = await finish(card, card.ocrConfidence);
       if (note) card = { ...card, modeNote: [note, card.modeNote].filter(Boolean).join(' ') };

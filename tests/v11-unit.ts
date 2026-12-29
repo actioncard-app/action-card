@@ -338,7 +338,8 @@ async function main() {
     }
     for (const raw of ['Pay £5', 'Due 15/05', 'Paid', '发票']) ok('Short document ' + raw, shouldCountScan(raw));
     for (const raw of ['1,234.56', '1.234,56', '1234.56', '1234,56']) ok('Parse ' + raw, parseManualAmount(raw) === 1234.56);
-    for (const raw of ['-1', '0', '1,23,4', 'junk', '0.00']) ok('Reject ' + raw, parseManualAmount(raw) === null);
+    for (const raw of ['0', '0.00', '0,00']) ok('Allow zero balance ' + raw, parseManualAmount(raw) === 0);
+    for (const raw of ['-1', '1,23,4', 'junk']) ok('Reject ' + raw, parseManualAmount(raw) === null);
     const manual = createManualSavedCard({ title: 'Test', amount: 1234.56, docType: 'utility_bill', userLanguage: 'en', deadlineIso: '2020-01-01' });
     ok('Manual card initialized with reply', !!manual.card.reply.docText);
     ok('Localized amount search', filterCards([manual], 'all', '1.234,56').length === 1);

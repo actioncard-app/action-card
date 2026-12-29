@@ -4,22 +4,51 @@
 //    app; LetterScan never pays anything.
 //  - parsePaymentQr: reads an EPC ("BCD") or Swiss QR-bill ("SPC", Swiss Payment Standards 2.x) payload found in the
 //    photo (decoded with jsQR in decodeQrFromImage).
-import type { ActionCard } from './types';
-import { paymentRuledOut } from './extract/money';
+import type { ActionCard, Money } from './types';
+import { fold } from './extract/normalize';
+import { paymentRuledOut, REFUND_CUE } from './extract/money';
+import { moneyDirection } from './trust';
 import { statedAmount } from './extract';
 import { validIban } from './extract/iban';
 
 export interface PayData { iban: string; name: string; amount: number | null; currency: string; reference: string; bic?: string }
-export interface PayQr extends PayData { kind: 'epc' | 'swiss'; refType?: string; message?: string }
+export interface PayQr extends PayData { kind: 'epc' | 'swiss'; refType?: string; message?: string; invalidAmount?: boolean }
 
 export function paymentDefaults(card: ActionCard) {
   const money = statedAmount(card.amount);
   return {
     iban: card.iban?.value ?? '',
     name: findRecipient(card.ocrText) ?? '',
-    amount: money?.currency === 'EUR' && money.amount > 0 && !paymentRuledOut(card) ? money.amount.toFixed(2) : '',
+    amount: money?.currency === 'EUR' && validAmount(money.amount) && canPrefill(card) ? money.amount.toFixed(2) : '',
     reference: card.reference.value ?? '',
   };
+}
+
+function canPrefill(card: ActionCard): boolean {
+  const dir = moneyDirection(card);
+  // A corrected amount may no longer match the printed digits. Keep that path available
+  // for unclear direction only when there is no evidence against an outbound payment.
+  const possiblePay = dir.value === 'pay' || (dir.value === 'unclear' && !REFUND_CUE.test(fold(card.ocrText)));
+  return possiblePay && !dir.noPayment && !paymentRuledOut(card);
+}
+
+const norm = (s: string) => s.replace(/\s+/g, '').toUpperCase();
+const validAmount = (n: number) => Number.isFinite(n) && n > 0;
+
+export function paymentMismatch(qr: PayQr, iban: string, money: Money | null): boolean {
+  if (iban && norm(qr.iban) !== norm(iban)) return true;
+  if (qr.invalidAmount || (qr.amount !== null && !validAmount(qr.amount))) return true;
+  if (!money) return false;
+  const printed = norm(money.currency), encoded = norm(qr.currency);
+  if (printed && encoded && printed !== encoded) return true;
+  return qr.amount !== null && (!validAmount(money.amount) || Math.abs(qr.amount - money.amount) > 0.005);
+}
+
+// Missing amounts are optional. Keep malformed amounts distinct so the user gets a warning.
+function qrAmount(raw: string): Pick<PayQr, 'amount' | 'invalidAmount'> {
+  if (!raw) return { amount: null };
+  const amount = Number(raw);
+  return /^\d+(?:\.\d{1,2})?$/.test(raw) && validAmount(amount) ? { amount } : { amount: null, invalidAmount: true };
 }
 
 const clean = (s: string, max: number) => s.replace(/[\r\n]+/g, ' ').trim().slice(0, max);
@@ -44,12 +73,14 @@ export function makeEpcPayload(p: PayData): { payload: string } | { error: 'pq_e
 export function parsePaymentQr(raw: string): PayQr | null {
   const l = raw.replace(/\r\n?/g, '\n').split('\n');
   if (l[0]?.trim() === 'BCD' && l[3]?.trim() === 'SCT') {
-    const amt = /^([A-Z]{3})(\d+(?:\.\d{1,2})?)$/.exec((l[7] ?? '').trim());
-    return { kind: 'epc', bic: (l[4] ?? '').trim() || undefined, name: (l[5] ?? '').trim(), iban: (l[6] ?? '').trim(), amount: amt ? Number(amt[2]) : null, currency: amt ? amt[1] : 'EUR', reference: ((l[9] ?? '').trim() || (l[10] ?? '').trim()), message: (l[11] ?? '').trim() || undefined };
+    const rawAmount = (l[7] ?? '').trim();
+    const amt = /^([A-Z]{3})(.+)$/i.exec(rawAmount);
+    const parsed = rawAmount && !amt ? { amount: null, invalidAmount: true } : qrAmount(amt?.[2] ?? '');
+    return { kind: 'epc', bic: (l[4] ?? '').trim() || undefined, name: (l[5] ?? '').trim(), iban: (l[6] ?? '').trim(), ...parsed, currency: amt ? norm(amt[1]) : 'EUR', reference: ((l[9] ?? '').trim() || (l[10] ?? '').trim()), message: (l[11] ?? '').trim() || undefined };
   }
   if (l[0]?.trim() === 'SPC' && /^02\d\d$/.test((l[1] ?? '').trim())) {
     const amount = (l[18] ?? '').trim();
-    return { kind: 'swiss', iban: (l[3] ?? '').trim(), name: (l[5] ?? '').trim(), amount: amount ? Number(amount) : null, currency: (l[19] ?? 'CHF').trim() || 'CHF', refType: (l[27] ?? '').trim(), reference: (l[28] ?? '').trim(), message: (l[29] ?? '').trim() || undefined };
+    return { kind: 'swiss', iban: (l[3] ?? '').trim(), name: (l[5] ?? '').trim(), ...qrAmount(amount), currency: norm(l[19] ?? ''), refType: (l[27] ?? '').trim(), reference: (l[28] ?? '').trim(), message: (l[29] ?? '').trim() || undefined };
   }
   return null;
 }

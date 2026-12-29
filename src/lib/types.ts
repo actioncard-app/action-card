@@ -66,7 +66,7 @@ export interface DeadlineCalc {
   business: boolean;
   direction: 'after' | 'before';
   anchor: 'issue' | 'receipt' | 'unspecified' | 'arrival' | 'departure' | 'appointment' | 'move-in';
-  base: { iso: string; snippet: string; label: string } | null;
+  base: { iso: string; snippet: string; label: string; ambiguous?: boolean; repaired?: string } | null;
   resultIso: string | null;
 }
 export interface OtherDeadline { iso: string | null; kind: DeadlineKind; snippet: string; calc?: DeadlineCalc; note?: string }
@@ -86,9 +86,9 @@ export interface ActionCard {
   /** language the letter was READ in when it is not one of the six rule languages (docLanguage.value is then null) */
   readLanguage?: ReadLang;
   docType: Field<DocType>;
-  deadline: Field<string> & { kind: DeadlineKind; calc?: DeadlineCalc };
+  deadline: Field<string> & { kind: DeadlineKind; calc?: DeadlineCalc; selected?: boolean };
   otherDeadlines?: OtherDeadline[];
-  amount: Field<Money>;
+  amount: Field<Money> & { credit?: boolean };
   reference: Field<string>;
   /** bank account to pay to (IBAN, checksum-validated); absent on old cards */
   iban?: Field<string>;

@@ -9,10 +9,11 @@ import { loadSettings } from '../lib/settings';
 import { formatDate } from '../lib/templates';
 import { regenerateActions } from '../lib/extract';
 import { RECEIPT_COUNTRIES, applyReceived, computeFromReceipt } from '../lib/receipt';
+import { localDateIso } from '../lib/renewals';
 import { guessCountry } from '../lib/hints';
 import { easySentences, speak, speechAvailable, stopSpeaking, SPEECH_LANG, type VoiceGender } from '../lib/speech';
 import { parseManualAmount } from '../lib/saved';
-import { makeEpcPayload, paymentDefaults } from '../lib/payqr';
+import { makeEpcPayload, paymentDefaults, paymentMismatch } from '../lib/payqr';
 import { validIban } from '../lib/extract/iban';
 import { IconAlert, IconBank, IconCalendar, IconInfo } from './Icons';
 
@@ -72,7 +73,10 @@ export function ReceivedBox({ card, onChange }: { card: ActionCard; onChange: (c
   if (!calc || calc.anchor !== 'receipt' || card.deadline.edited) return null;
   const res = card.received ? computeFromReceipt(calc, card.received.iso, card.received.postedIso, card.received.country, card.docType.value) : null;
   const fmt = (v: Record<string, string>) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^\d{4}-\d{2}-\d{2}$/.test(x) ? formatDate(x, L) : x]));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateIso();
+  const apply = () => {
+    if (date && date <= localDateIso()) onChange(regenerateActions(applyReceived(card, date, country)));
+  };
   return (
     <section className="panel received" data-testid="received-box">
       <div className="panel-head"><span className="panel-ic" aria-hidden><IconCalendar size={16} /></span><label className="panel-title" htmlFor="rcv-date">{t('rcv_question')}</label></div>
@@ -82,7 +86,7 @@ export function ReceivedBox({ card, onChange }: { card: ActionCard; onChange: (c
         <select value={country} onChange={(e) => setCountry(e.target.value)} aria-label={t('rcv_country')} data-testid="received-country">
           {RECEIPT_COUNTRIES.map((c) => <option key={c} value={c}>{c === 'OTHER' ? t('rcv_other_country') : regionName(c, ul)}</option>)}
         </select>
-        <button className="btn small primary" disabled={!date} onClick={() => onChange(regenerateActions(applyReceived(card, date, country)))} data-testid="received-apply">{t('rcv_apply')}</button>
+        <button className="btn small primary" disabled={!date || date > today} onClick={apply} data-testid="received-apply">{t('rcv_apply')}</button>
       </div>
       {res && (
         <>
@@ -113,8 +117,7 @@ function PaymentForm({ card, defaults }: { card: ActionCard; defaults: ReturnTyp
   const isEurIban = /^(AT|BE|CY|DE|EE|ES|FI|FR|GR|HR|IE|IT|LT|LU|LV|MC|MT|NL|PT|SI|SK|SM|AD|VA)/.test(iban.replace(/\s/g, ''));
   const canMake = !!iban && validIban(iban) && (!card.amount.value || card.amount.value.currency === 'EUR') && isEurIban;
   if (!qr && !canMake) return null;
-  const norm = (s: string) => s.replace(/\s+/g, '').toUpperCase();
-  const mismatch = qr && ((iban && norm(qr.iban) !== norm(iban)) || (qr.amount !== null && card.amount.value && Math.abs(qr.amount - card.amount.value.amount) > 0.005));
+  const mismatch = qr && paymentMismatch(qr, iban, card.amount.value);
   const change = (patch: Partial<typeof form>) => {
     revision.current++;
     setImg(null);
@@ -124,7 +127,8 @@ function PaymentForm({ card, defaults }: { card: ActionCard; defaults: ReturnTyp
   const make = async () => {
     const request = ++revision.current;
     setErr(null); setImg(null);
-    const a = amount.trim() ? parseManualAmount(amount) ?? -1 : null;
+    const a = parseManualAmount(amount);
+    if (amount.trim() && (a === null || a <= 0)) { setErr(t('pq_err_amount')); return; }
     const r = makeEpcPayload({ iban, name, amount: a, currency: 'EUR', reference: ref });
     if ('error' in r) { setErr(t(r.error)); return; }
     const QR = await import('qrcode');

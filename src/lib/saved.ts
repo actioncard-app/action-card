@@ -128,7 +128,7 @@ export function parseManualAmount(raw: string): number | null {
   const s = raw.trim();
   if (!/^(?:\d+([.,]\d{1,2})?|\d{1,3}(,\d{3})+(\.\d{1,2})?|\d{1,3}(\.\d{3})+(,\d{1,2})?)$/.test(s)) return null;
   const n = Number(s.replace(/[.,](?=\d{3}(?:[.,]|$))/g, '').replace(',', '.'));
-  return Number.isFinite(n) && n > 0 ? n : null;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 export interface ManualObligationInput {
