@@ -273,7 +273,7 @@ const REPLY: Record<DocType, T> = {
 };
 
 const REF_WORD: T = { en: 'ref.', de: 'Az.', fr: 'réf.', es: 'ref.', it: 'rif.', pt: 'ref.' };
-const LOCALE: Record<string, string> = { en: 'en-GB', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pt: 'pt-PT', tr: 'tr-TR', ar: 'ar-u-nu-latn', pl: 'pl-PL', ru: 'ru-RU', uk: 'uk-UA' };
+const LOCALE: Record<string, string> = { en: 'en-GB', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pt: 'pt-PT', tr: 'tr-TR', ar: 'ar-u-nu-latn', pl: 'pl-PL', ru: 'ru-RU', uk: 'uk-UA', fa: 'fa-IR-u-ca-gregory', ro: 'ro-RO', vi: 'vi-VN', zh: 'zh-CN', tl: 'fil-PH', hi: 'hi-IN', ur: 'ur-PK' };
 
 export function formatDate(iso: string, lang: string): string {
   const [y, m, d] = iso.split('-').map(Number);

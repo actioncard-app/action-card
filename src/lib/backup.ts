@@ -4,6 +4,7 @@
 import { loadRenewals, validRenewal, validDate, type RenewalItem } from './renewals';
 import { CARD_STATUSES, REPLY_GOALS, DOC_TYPES, LANGS, UI_LANGS } from './types';
 import type { SavedCard } from './types';
+import type { TFn } from './i18n';
 import type { Settings } from './settings';
 import { isNative, nativeShareFile } from './native';
 
@@ -69,7 +70,8 @@ function okCard(c: unknown): c is BackupCard {
     && optional(k.deadlineReminder, r => isObj(r) && validDate(r.iso) && Array.isArray(r.days)
       && r.days.length <= 6 && r.days.every(n => Number.isInteger(n) && n >= 0 && n <= 365))
     && optional(k.status, oneOf(CARD_STATUSES)) && optional(k.replyGoal, oneOf(REPLY_GOALS))
-    && optional(k.repliedAt, stamp) && optional(k.followUpIso, dateOrNull) && optional(k.manual, x => typeof x === 'boolean')
+    && optional(k.repliedAt, stamp) && optional(k.followUpIso, dateOrNull) && optional(k.followUpDismissed, x => typeof x === 'boolean')
+    && optional(k.manual, x => typeof x === 'boolean')
     && [k.title, k.sender, k.modeNote, c.thumbnail].every(x => optional(x, str))
     && Array.isArray(k.datesSeen) && k.datesSeen.every(d => isObj(d) && validDate(d.iso) && str(d.snippet) && oneOf(['day','month'])(d.precision))
     && list(k.otherDeadlines, d => isObj(d) && dateOrNull(d.iso) && kind(d.kind) && str(d.snippet) && optional(d.calc, calc))
@@ -146,6 +148,6 @@ export async function exportBackup(cards: SavedCard[], settings: Settings) {
   return deliverFile(new Blob([JSON.stringify(file)], { type: 'application/json' }), backupName());
 }
 
-export function exportMessage(result: Awaited<ReturnType<typeof deliverFile>>, success: string) {
-  return result === 'cancelled' ? 'Export cancelled.' : success;
+export function exportMessage(result: Awaited<ReturnType<typeof deliverFile>>, success: string, t: TFn) {
+  return result === 'cancelled' ? t('export_cancelled') : success;
 }

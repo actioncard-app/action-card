@@ -4,7 +4,8 @@
  * The date is computed ONLY from a start date printed in the document itself (issue date, arrival
  * date, ...). Today's date is never used as the start date.
  */
-import type { Confidence, DeadlineCalc } from '../types';
+import { makeT, type Key, type TFn } from '../i18n';
+import type { Confidence, DeadlineCalc, UiLangCode } from '../types';
 export type { DeadlineCalc };
 import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
 import type { DateCand } from './dates';
@@ -170,10 +171,27 @@ function findEventDate(text: string, cands: DateCand[], cues: string[]): StartDa
   return best;
 }
 
-export function startDateWarning(base: DeadlineCalc['base']): string {
+export function startDateWarning(base: DeadlineCalc['base'], t = makeT('en')): string {
   const notes: string[] = [];
-  if (base?.ambiguous) notes.push('Day/month order in the start date is ambiguous. Check the original before using this deadline.');
-  if (base?.repaired) notes.push(`A digit in the start date was probably misread (${base.repaired}). Check the original before using this deadline.`);
+  if (base?.ambiguous) notes.push(t('chk_date_ambiguous'));
+  if (base?.repaired) {
+    // Saved cards include an English OCR diagnostic. Keep only the original and corrected digits.
+    const digits = String(base.repaired).match(/\d+/g);
+    notes.push(t('chk_date_repaired') + (digits?.length === 2 ? ' (' + digits.join(' → ') + ')' : ''));
+  }
+  return notes.join(' ');
+}
+
+export function calcWarning(c: DeadlineCalc, t: TFn, oldNote?: string): string {
+  const notes: string[] = [];
+  if (!c.base) notes.push(t('chk_start_unknown'));
+  else if (c.anchor === 'receipt' && c.base.label === 'document date') notes.push(t('chk_from_receipt'));
+  else if (c.anchor === 'unspecified') notes.push(t('calc_assumed'));
+  else if (c.directionUnclear || oldNote?.includes('does not clearly say whether')) notes.push(t('calc_direction_warning'));
+  const warning = startDateWarning(c.base, t);
+  if (warning) notes.push(warning);
+  if (c.business) notes.push(t('calc_work_warning'));
+  if (c.unit === 'hour') notes.push(t('calc_hours_warning'));
   return notes.join(' ');
 }
 
@@ -226,33 +244,40 @@ export function findRelativeDeadlines(text: string, cands: DateCand[]): Relative
     }
     const direction = isBefore ? 'before' : 'after';
     const resultIso = base ? addPeriod(base.iso, n, unit, business, isBefore ? -1 : 1) : null;
-    let confidence: Confidence = 'low';
-    const notes: string[] = [];
-    if (!base) {
-      notes.push(anchor === 'receipt'
-        ? 'This deadline counts from when you received the document, and that date is not printed on it, so the exact date cannot be computed.'
-        : eventCues ? `This deadline is relative to the ${anchor} date, which was not found in the text.` : 'This deadline is relative to a start date that is not printed in the document, so the exact date cannot be computed.');
-    } else if (anchor === 'issue') {
-      confidence = 'medium';
-    } else if (eventCues) {
-      confidence = isBefore || afterWord ? 'medium' : 'low';
-      if (!isBefore && !afterWord) notes.push(`The text does not clearly say whether this is before or after the ${anchor} date. Check the original.`);
-    } else if (anchor === 'receipt') {
-      notes.push('The period runs from when you received the document. It is counted here from the document date, which is the earliest possible start, so the real deadline may be a few days later. Check when it was delivered.');
-    } else {
-      notes.push('The document does not say what the period counts from; it is counted here from the document date. Check the original.');
-    }
-    const warning = startDateWarning(base);
-    if (warning) { notes.push(warning); confidence = 'low'; }
-    if (business) notes.push('Working days counted Monday to Friday; public holidays are NOT taken into account.');
-    if (unit === 'hour') notes.push('Hours rounded to whole days on the safe (earlier) side; the exact time of day matters.');
-    out.push({ iso: resultIso, calc: { ruleSnippet, n, unit, business, direction, anchor, base, resultIso }, confidence, note: notes.join(' '), start, end });
+    const directionUnclear = !!eventCues && !isBefore && !afterWord;
+    const confidence = base && !base.ambiguous && !base.repaired &&
+      (anchor === 'issue' || (eventCues && !directionUnclear)) ? 'medium' : 'low';
+    const calc: DeadlineCalc = { ruleSnippet, n, unit, business, direction, anchor, base, resultIso, directionUnclear };
+    out.push({ iso: resultIso, calc, confidence, note: calcWarning(calc, makeT('en')), start, end });
   }
   return out;
 }
 
-export function calcText(c: DeadlineCalc, fmt: (iso: string) => string): string {
-  const unitWord = `${c.business ? 'working ' : ''}${c.unit}${c.n === 1 ? '' : 's'}`;
-  if (!c.base || !c.resultIso) return `${c.n} ${unitWord} ${c.direction} ${c.anchor === 'receipt' ? 'the day you received it' : c.anchor === 'issue' || c.anchor === 'unspecified' ? 'the start date' : `the ${c.anchor} date`} (start date unknown, not printed)`;
-  return `${fmt(c.base.iso)} (${c.base.label}) ${c.direction === 'before' ? '−' : '+'} ${c.n} ${unitWord} = ${fmt(c.resultIso)}`;
+const anchorKeys: Record<DeadlineCalc['anchor'], Key> = {
+  issue: 'calc_document', receipt: 'calc_receipt', unspecified: 'calc_start',
+  arrival: 'calc_arrival', departure: 'calc_departure', appointment: 'appointment', 'move-in': 'calc_move',
+};
+
+export function calcAnchor(c: DeadlineCalc, t: TFn): string {
+  // A receipt rule can use the printed date until the user supplies a receipt date.
+  if (c.base?.label === 'document date') return t('calc_document');
+  if (c.base?.label === 'deemed receipt date') return t('calc_deemed');
+  return t(anchorKeys[c.anchor]);
+}
+
+export function calcText(c: DeadlineCalc, fmt: (iso: string) => string, lang: UiLangCode): string {
+  const t = makeT(lang);
+  let period: string;
+  if (c.business && c.unit === 'day') {
+    const plural = new Intl.PluralRules(lang).select(c.n);
+    const unit = t(plural === 'one' ? 'calc_work_one' : plural === 'few' ? 'calc_work_few' : 'calc_work_many');
+    period = c.n.toLocaleString(lang) + (lang === 'zh' ? '' : ' ') + unit;
+  } else {
+    period = new Intl.NumberFormat(lang, { style: 'unit', unit: c.unit, unitDisplay: 'long' }).format(c.n);
+  }
+  const anchor = calcAnchor(c, t);
+  if (!c.base || !c.resultIso) {
+    return t(c.direction === 'before' ? 'calc_before' : 'calc_after', { period, anchor }) + ' (' + t('date_unknown') + ')';
+  }
+  return `${fmt(c.base.iso)} (${anchor}) ${c.direction === 'before' ? '−' : '+'} ${period} = ${fmt(c.resultIso)}`;
 }

@@ -1,4 +1,7 @@
+import { UiLang, makeT } from '../src/lib/i18n';
+import { calcText, calcWarning } from '../src/lib/extract/relative';
 import { purchaseFailure, entitlementExpiry, offersFreeTrial, PRO_PRODUCT_ID } from '../src/lib/pro';
+import { followUpDateIso } from '../src/lib/reply-goals';
 import { canReadReply } from '../src/lib/saved';
 import { UI_LANGS } from '../src/lib/types';
 import { tv11 } from '../src/lib/v11-copy';
@@ -135,7 +138,10 @@ Object.assign(Capacitor, {
   },
 });
 const deliverBackup = () => deliverFile(new Blob(['{}'], { type: 'application/json' }), 'LetterScan-backup-test.json');
-assert.equal(exportMessage(await deliverBackup(), 'Backup created'), 'Export cancelled.');
+const cancelled = await deliverBackup();
+assert.equal(exportMessage(cancelled, 'Backup created', makeT('en')), 'Export cancelled.');
+assert.equal(exportMessage(cancelled, 'Backup created', makeT('de')), 'Export abgebrochen.');
+assert.equal(exportMessage(cancelled, 'Backup created', makeT('ar')), 'تم إلغاء التصدير.');
 shareFailure = 'Error sharing item';
 await assert.rejects(deliverBackup(), /Error sharing item/);
 assert.deepEqual(removed, Array(2).fill('CACHE/LetterScan-backup-test.json'));
@@ -145,7 +151,7 @@ assert.deepEqual(removed.slice(2).sort(), [
   'CACHE/LetterScan-cards-2026-01-01.pdf', 'CACHE/letterscan-renewal.ics', 'DOCUMENTS/Inbox/private.jpg', 'TEMPORARY/LetterScan-cards-2026-01-01.pdf', 'TEMPORARY/letterscan-renewal.ics',
 ]);
 Object.assign(Capacitor, { isNativePlatform: () => false });
-assert.equal(exportMessage('shared', 'Backup created'), 'Backup created');
+assert.equal(exportMessage('shared', 'Backup created', makeT('de')), 'Backup created');
 assert.match(readFileSync('public/privacy.html', 'utf8'), /iPhone app contacts GitHub.*optional natural voices/);
 
 type Driver = import('../src/lib/native').NotifDriver;
@@ -194,9 +200,9 @@ const { createElement } = await import('react');
 const { renderToStaticMarkup } = await import('react-dom/server');
 const scan = (text: string) => extractRules(text, { userLanguage: 'en' });
 type Card = ReturnType<typeof scan>;
-const renderCard = (card: Card) => renderToStaticMarkup(createElement(CardView, {
+const renderCard = (card: Card, lang: typeof UI_LANGS[number] = 'en') => renderToStaticMarkup(createElement(UiLang.Provider, { value: lang }, createElement(CardView, {
   current: { card, thumbnail: '', saved: false }, onChange() {}, async onSave() {}, async onSteps() {}, onNew() {},
-}));
+})));
 const share = (card: Card) => summaryText(card, 'Bill', String, String);
 assert.equal(scan('Montant à payer : 1\u202f234,56 €').amount.value?.amount, 1234.56);
 assert.equal(scan(splitAmount).amount.value?.amount, 12345.67);
@@ -356,6 +362,35 @@ assert.ok(needsChecking(repaired).includes('chk_date_repaired'));
 const event = scan('Arrival: 03/04/2027\nCancel 48 hours before arrival.');
 assert.ok(needsChecking(event).includes('chk_date_ambiguous'));
 
+const working = scan('Date: 2027-03-01\nRespond within 3 working days of receipt.');
+const workingCalc = working.deadline.calc!;
+assert.match(renderCard(working, 'de'), /Dokumentdatum.*3 Arbeitstage/);
+assert.match(renderCard(working, 'ar'), /تاريخ المستند.*أيام عمل/);
+const enteredCalc = applyReceived(working, '2027-03-02', 'FR').deadline.calc!;
+for (const lang of UI_LANGS.filter(l => l !== 'en')) {
+  const fmt = (iso: string) => iso;
+  const calc = (c: typeof workingCalc) => calcText(c, fmt, lang);
+  const unknown = { ...workingCalc, base: null, resultIso: null };
+  const before = calc({ ...unknown, anchor: 'arrival', direction: 'before', unit: 'hour', business: false });
+  const after = calc(unknown);
+  const lines = [before, after, calc(workingCalc), calc(enteredCalc), calcWarning(workingCalc, makeT(lang)),
+    calcWarning(repaired.deadline.calc!, makeT(lang)), calcWarning(event.deadline.calc!, makeT(lang))];
+  for (const unit of ['day', 'week', 'month'] as const) lines.push(calc({ ...unknown, unit, business: false }));
+  assert.doesNotMatch(lines.join(' '), /\b(?:working|days?|weeks?|months?|hours?|document date|receipt date|after|before|misread|probably|holidays)\b|\{\w+\}/i, lang);
+  if (lang === 'de') {
+    assert.match(after, /3 Arbeitstage nach dem Empfangsdatum/);
+    assert.match(before, /3 Stunden vor dem Anreisedatum/);
+    assert.match(calc(workingCalc), /Dokumentdatum/);
+    assert.match(calc(enteredCalc), /Empfangsdatum/);
+  }
+  if (lang === 'ar') {
+    assert.match(after, /بعد تاريخ الاستلام.*أيام عمل/);
+    assert.match(before, /قبل تاريخ الوصول.*ساعات/);
+    assert.match(calc(workingCalc), /تاريخ المستند/);
+    assert.match(calc(enteredCalc), /تاريخ الاستلام/);
+  }
+}
+
 const twoRules = scan('Date: 2027-02-10\nPay by 2027-03-01.\nRespond within 30 days of receipt.');
 const selected = { ...twoRules, deadline: selectDeadline(twoRules.otherDeadlines![0]) };
 const receiptBox = (card: Card) => renderToStaticMarkup(createElement(ReceivedBox, { card, onChange() {} }));
@@ -411,6 +446,10 @@ const savedFree = JSON.parse(JSON.stringify(letter)) as typeof letter;
 assert.ok(savedFree.reply.docText);
 assert.equal(canReadReply(savedFree, true), false);
 assert.equal(canReadReply(savedFree, false), true);
+const repliedFree = { ...savedFree, status: 'replied' as const, repliedAt: Date.now() };
+assert.equal(canReadReply(repliedFree, true), false);
+assert.equal(canReadReply({ ...repliedFree, status: 'waiting', followUpIso: followUpDateIso(7) }, true), false);
+assert.equal(canReadReply({ ...repliedFree, followUpDismissed: true }, true), false);
 assert.equal(canReadReply({ ...savedFree, status: 'waiting', followUpIso: '2030-01-01' }, true), false);
 assert.equal(canReadReply({ ...savedFree, reply: { ...savedFree.reply, edited: true } }, true), true);
 
@@ -477,6 +516,20 @@ cardsToPdf([], 'en', new Date(), [{
   notes: 'موعد', expiryDate: '2028-01-01', actByDate: '2027-12-01', status: 'active', reminderDays: [],
 }]).output();
 assert.deepEqual(drawn.map(([line]) => line), ['护照', 'Б123', 'موعد']);
+const renewals = (['active', 'renewed'] as const).map(status => ({
+  id: status, createdAt: nowMs, category: 'passport' as const, title: 'Pass',
+  expiryDate: '2028-01-01', actByDate: '2027-12-01', status, reminderDays: [],
+}));
+const germanBundle = cardsToPdf([], 'de', new Date(), renewals).output();
+assert.match(germanBundle, /Aktiv/);
+assert.match(germanBundle, /Verlängert/);
+assert.doesNotMatch(germanBundle, /\b(active|renewed)\b/i);
+drawn.length = 0;
+const arabicBundle = cardsToPdf([], 'ar', new Date(), renewals).output();
+assert.doesNotMatch(arabicBundle, /\b(active|renewed)\b/i);
+for (const label of [makeT('ar')('bundle_cover_title'), 'نشط', 'تم التجديد']) assert.ok(drawn.some(([line]) => line === label));
+cardToPdf(working, undefined, 'ar').output();
+assert.ok(drawn.some(([line]) => line.includes('تاريخ المستند') && line.includes('أيام عمل')));
 Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => null }) } });
 assert.throws(() => cardToPdf(sampleCard), /Unicode.*2D canvas/);
 Reflect.deleteProperty(globalThis, 'document');
