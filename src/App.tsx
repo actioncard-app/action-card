@@ -361,6 +361,7 @@ export default function App() {
       let card = extractPages(texts, cardLang(settings.userLanguage), settings.docLanguage === 'auto' ? null : settings.docLanguage, qr, pdfLang);
       const note = [texts.every((x) => x.confidence === 100) ? t('pdf_text_layer') : '', limited && total > 1 ? t('core_pdf_first') : total > pages.length ? t('pdf_truncated', { n: pages.length, m: total }) : ''].filter(Boolean).join(' ');
       card = await finish(card, card.ocrConfidence);
+      if (limited && total > pages.length) card.freePdfTotalPages = total;
       if (note) card = { ...card, modeNote: [note, card.modeNote].filter(Boolean).join(' ') };
       if (revision !== dataRevision.current || currentRef.current !== current) return;
       setCurrent({ card, thumbnail: thumb, photo: photos[0], morePhotos: photos.length > 1 ? photos.slice(1) : undefined, saved: false });

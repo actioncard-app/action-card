@@ -51,7 +51,14 @@ try {
   check('sample letter does not count (still 4 left)', (await left(page)) === '4');
 
   // 2. Scan 1 (digital PDF, 2 pages): Core reads page 1 only; Pro features locked on the card
+  const originalViewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
   await scan(page, PDF1);
+  const note = page.locator('[data-testid=pdf-pages-note]');
+  const bounds = await note.boundingBox();
+  check('Core: page limit and total visible without scrolling', bounds && bounds.y >= 0 && bounds.y + bounds.height <= 844
+    && /Only page 1 of 2 was read/.test(await note.textContent()), JSON.stringify(bounds));
+  await page.setViewportSize(originalViewport);
   check('Core: 2-page PDF -> only page 1 read, with a note', (await page.locator('[data-testid=page-count]').count()) === 0 && /only page 1 of this PDF was read/.test((await page.textContent('[data-testid=mode-note]')) ?? ''));
   await home(page);
   const r1 = await page.textContent('[data-testid=scans-reset]').catch(() => '');
@@ -169,6 +176,7 @@ try {
   const pc = await p2.evaluate(() => ({ pages: document.querySelector('[data-testid=page-count]')?.textContent ?? '', steps: !!document.querySelector('[data-testid=steps]'), reply: !!document.querySelector('[data-testid=reply]'), teaser: !!document.querySelector('[data-testid=steps-teaser]'), limit: !!document.querySelector('[data-testid=save-limit]') }));
   check('Pro: 3 scans past the free limit, all saved without a limit dialog', !pc.limit && (await histCount(p2)) === 3);
   await scan(p2, PDF1);
+  check('Pro: no Free PDF page warning', await p2.locator('[data-testid=pdf-pages-note]').count() === 0);
   const pc2 = await p2.evaluate(() => ({ pages: document.querySelector('[data-testid=page-count]')?.textContent ?? '', steps: !!document.querySelector('[data-testid=steps]'), reply: !!document.querySelector('[data-testid=reply]'), teaser: !!document.querySelector('[data-testid=steps-teaser]') }));
   check('Pro: both PDF pages read, full steps + reply templates, no Pro note', /2 pages/.test(pc2.pages) && pc2.steps && pc2.reply && !pc2.teaser, JSON.stringify(pc2));
   const [dl] = await Promise.all([p2.waitForEvent('download', { timeout: 30000 }), p2.click('[data-testid=pdf-btn]')]);

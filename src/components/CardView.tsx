@@ -206,6 +206,9 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
         </div>
       )}
       <SummaryBox card={card} typeLabel={typeLabelUi(type, ul)} date={(i) => formatDateShort(i, ul)} money={(a, c) => formatMoney(a, c, ul)} />
+      {card.freePdfTotalPages !== undefined && card.freePdfTotalPages > nPages && (
+        <div className="alert info" data-testid="pdf-pages-note">{t('core_pdf_pages', { m: card.freePdfTotalPages })}</div>
+      )}
       <section className="todo" aria-label={t('what_to_do')}>
         <div className="todo-chips">
           <div className={`sum-chip ${card.deadline.value ? '' : 'empty'}`}>

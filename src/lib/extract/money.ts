@@ -73,16 +73,16 @@ const ID_LINE = /(?:^|[^a-z])(matric\w*|kennzeichen|targa|immatriculation|plaque
 const LEGAL_AFTER = /^\s*(?:abs\b|absatz|satz\b|ziff|nr\.?\s*\d|stvo|stgb|stpo|bgb|owig|aufenthg|i\.?\s?v\.?\s?m|[a-z]?\s*(?:abs|stvo))/;
 
 interface Cand { credit?: boolean; amount: number; currency: string; start: number; end: number; decimals?: boolean; lostDecimal?: boolean; maybeNoDecimal?: number; noCurrency?: boolean }
-const BARE_LABELS = ['total due', 'amount due', 'amountdue', 'totaldue', 'balance due', 'balance', 'total to pay', 'to pay', 'amount', 'total',
+const BARE_LABELS = ['credit due to you', 'credit balance', 'total due', 'amount due', 'amountdue', 'totaldue', 'balance due', 'balance', 'total to pay', 'to pay', 'amount', 'total',
   'rechnungsbetrag', 'gesamtbetrag', 'zu zahlen', 'betrag', 'summe', 'montant a payer', 'total a payer', 'a payer', 'montant', 'solde',
   'importe a pagar', 'total a pagar', 'a pagar', 'importe', 'importo da pagare', 'totale da pagare', 'da pagare', 'importo', 'totale', 'valor a pagar', 'valor', 'montante'];
-const RE_BARE = new RegExp(String.raw`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\S\n]*:?[^\S\n]*${NUM}${END_NUM}`, 'g');
+const RE_BARE = new RegExp(String.raw`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\S\n]*:?[^\S\n]*\(?${NUM}${END_NUM}`, 'g');
 
 function isCredit(f: string, start: number, end: number): boolean {
   const before = f.slice(f.lastIndexOf('\n', start - 1) + 1, start).trimEnd();
   const lineEnd = f.indexOf('\n', end);
   const after = f.slice(end, lineEnd < 0 ? f.length : lineEnd).trimStart();
-  if (/[-−]$|\b(?:cr|credit(?: balance)?)\s*:?$/.test(before) || /^(?:[-−]|(?:cr|credit)\b)/.test(after)) return true;
+  if (/[-−]$|\b(?:cr|credit(?: balance| due to you)?)\s*:?$/.test(before) || /^(?:[-−]|(?:cr|credit)\b)/.test(after)) return true;
   // Accounting parentheses enclose a balance or a standalone amount. A price in
   // explanatory prose ("80 % des Gesamtpreises (729,60 EUR)") is still positive.
   return (before.trim() === '(' && /^\)[.,;]?$/.test(after))
@@ -132,7 +132,12 @@ function scanAmounts(text: string): Cand[] {
     const amount = parseAmount(mb[2]);
     if (amount === null) continue;
     const start = mb.index + mb[0].length - mb[2].length;
-    all.push({ credit: isCredit(f, start, mb.index + mb[0].length), amount, currency: docCur, start, end: mb.index + mb[0].length, digits: mb[2].replace(/\D/g, '').length, raw: mb[2], noCurrency: !docCur });
+    const end = mb.index + mb[0].length;
+    const parenthesized = f[start - 1] === '(';
+    if (parenthesized && f[end] !== ')') continue;
+    // Bare credit labels must not turn a percentage, date or reference into a refund.
+    if (mb[1].startsWith('credit ') && !/^[^\S\n]*(?:$|\n|cr\b|[).,;]|[-−](?!\s*\d))/.test(f.slice(end))) continue;
+    all.push({ credit: parenthesized || isCredit(f, start, end), amount, currency: docCur, start, end, digits: mb[2].replace(/\D/g, '').length, raw: mb[2], noCurrency: !docCur });
   }
   all.sort((a, b) => b.digits - a.digits || a.start - b.start);
   const out: Cand[] = [];
@@ -167,7 +172,8 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
     const lo = nearestCueBefore(f, c.start, reLower, Math.min(win, 40));
     if (lo) score -= 1;
     const label = f.slice(Math.max(prevEnd, f.lastIndexOf('\n', c.start - 1) + 1), c.start);
-    if (c.amount === 0 && (BALANCE.test(label) || RE_TOTAL_LINE.test(label))) {
+    if ((c.amount === 0 && (BALANCE.test(label) || RE_TOTAL_LINE.test(label)))
+      || (c.credit && /\b(?:balance|credit due to you)\b/.test(label))) {
       score = Math.max(score, 3);
       close = true;
     }
@@ -204,8 +210,11 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
   if (tot) { top = scored.find((x) => x.c === tot)!; forceLow = false; notes.length = 0; }
   // A "Total" line below the pick whose amount could not be read: the pick is probably just one row of the table.
   else if (unreadableTotalBelow(f, cands, top.c)) { forceLow = true; notes.push('A total line below this amount could not be read; the total may be different.'); }
-  // Keep a credit or a previous payment from becoming a positive amount after any of the overrides.
-  if (top.c.credit || top.historical) return { value: null, snippet: snippetFor(text, top.c.start, top.c.end), confidence: null, credit: top.c.credit };
+  // A hyphen that joins a range or a following date ("$10-$20", "$50.00 - 12/12/2026") is not a credit sign.
+  const before = f.slice(f.lastIndexOf('\n', top.c.start - 1) + 1, top.c.start).trimEnd();
+  const after = f.slice(top.c.end).split('\n', 1)[0].trimStart();
+  const range = /\d\s*[-−]$/.test(before) || /^[-−]\s*(?:\d|[€£$])/.test(after);
+  if (top.historical || (top.c.credit && range)) return { value: null, snippet: snippetFor(text, top.c.start, top.c.end), confidence: null, credit: top.c.credit };
   if (top.c.lostDecimal) notes.push('The decimal separator was not readable; check the amount.');
   // "$8450" that may have lost its decimal point: another amount on the page with exactly the cents reading (a total,
   // a previous balance) settles it. Otherwise both readings are kept and the card says to check the letter.
@@ -227,6 +236,7 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
   const note = notes.length ? notes.join(' ') : top.score < 1.5 ? 'Amount found, but no wording nearby says it is what you owe or risk.' : scored.length > 1 ? `${scored.length} amounts found in the document; check this is the right one.` : undefined;
   return {
     value: alt !== undefined ? { amount: top.c.amount, currency: top.c.currency, alt } : { amount: top.c.amount, currency: top.c.currency },
+    ...(top.c.credit && { credit: true }),
     snippet: snippetFor(text, top.c.start, top.c.end, top.cueStart),
     confidence,
     note,

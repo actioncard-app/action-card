@@ -1,3 +1,5 @@
+import { CORE } from '../src/lib/i18n-core';
+import { stepsFor } from '../src/lib/steps';
 import { UiLang, makeT } from '../src/lib/i18n';
 import { calcText, calcWarning } from '../src/lib/extract/relative';
 import { purchaseFailure, entitlementExpiry, offersFreeTrial, PRO_PRODUCT_ID } from '../src/lib/pro';
@@ -214,12 +216,53 @@ assert.equal(paymentDefaults(scan('Amount due: €1,23,456.78')).amount, '123456
 for (const raw of ['CHF 1’23.45', "1'23.45 CHF", '€1,23,45.67', '1,23,45.67 EUR', '€50.0001', '12.3456 EUR']) {
   assert.deepEqual(scan('Amount due: ' + raw).amountsSeen, [], raw);
 }
-for (const line of ['Amount due: €50.00 CR', 'Balance due: (€50.00)', 'Total: (50.00 EUR)', 'Amount due: €50.00−', 'Amount due: 50.00 EUR-', 'Credit balance: €50', 'Amount due: €50 credit']) {
-  const bill = scan('Energy bill\n' + line);
-  assert.equal(bill.amount.value, null, line);
-  assert.doesNotMatch(bill.nextAction.text, /\bpay\b/i);
-  assert.equal(paymentDefaults(bill).amount, '');
+assert.equal(CORE.core_pdf_pages.length, 18);
+for (const [i, lang] of UI_LANGS.entries()) {
+  assert.match(CORE.core_pdf_pages[i], /\{m\}/, lang);
+  assert.equal(makeT(lang)('core_pdf_pages', { m: 7 }), CORE.core_pdf_pages[i].replace('{m}', '7'), lang);
 }
+const pdfCard = { ...scan('Energy bill'), freePdfTotalPages: 7 };
+const { parseBackup, BACKUP_KIND, BACKUP_VERSION } = await import('../src/lib/backup');
+const savedPdf = parseBackup(JSON.stringify({ kind: BACKUP_KIND, version: BACKUP_VERSION,
+  cards: [{ id: pdfCard.id, createdAt: pdfCard.createdAt, card: pdfCard, thumbnail: '' }] })).cards[0].card;
+assert.match(renderCard(savedPdf), /data-testid="pdf-pages-note">Only page 1 of 7 was read/);
+assert.doesNotMatch(renderCard(scan('Energy bill')), /pdf-pages-note/);
+
+function checkCredit(line: string, amount: number, currency: string) {
+  const bill = scan('Energy bill\n' + line);
+  assert.deepEqual(bill.amount.value, { amount, currency }, line);
+  assert.equal(bill.amount.credit, true, line);
+  assert.equal(moneyDirection(bill).value, 'refund', line);
+  assert.doesNotMatch(bill.nextAction.text, /\bpay\b/i);
+  assert.deepEqual(stepsFor(bill), stepsFor(scan('Unknown document')), line);
+  assert.equal(paymentDefaults(bill).amount, '');
+  if (bill.amount.confidence === 'high') {
+    assert.equal(summaryParts(bill, { date: String, money: String, type: 'Bill', lang: 'en' })[1].key, 'sum_refund', line);
+  }
+}
+for (const extra of ['', '\nCredit due to you']) {
+  for (const line of ['Amount due: €50.00 CR', 'Balance due: (€50.00)', 'Total: (50.00 EUR)', 'Amount due: €50.00−', 'Amount due: 50.00 EUR-', 'Credit balance: €50', 'Amount due: €50 credit']) {
+    checkCredit(line + extra, 50, 'EUR');
+  }
+  for (const raw of ['-$142.50', '$-142.50', '-142.50 USD', '$142.50 CR', '($142.50)']) {
+    checkCredit('Account Balance: ' + raw + extra, 142.5, 'USD');
+  }
+  for (const line of ['Account Balance: (142.50)', 'Balance: (142.50)', 'Balance: 142.50 CR', 'Balance: 142.50-', 'Credit due to you: 142.50', 'Credit balance: 142.50']) {
+    checkCredit(line + extra, 142.5, '');
+  }
+}
+assert.match(renderCard(scan('Energy bill\nAccount Balance: -$142.50')), /data-testid="summary-direction">Refund to you/);
+for (const line of ['Reference: (142.50)', 'Credit due to you: 2026-10-01', 'Credit balance: 12.50%', 'Balance: (142.50']) {
+  assert.equal(scan(line).amount.value, null, line);
+}
+for (const line of ['Range: $10-$20', 'Range: 10-20 EUR', 'Amount due: $50.00 - 12/12/2026', 'Reference: 2026-03-12 EUR']) {
+  const card = scan(line);
+  assert.equal(moneyDirection(card).value, 'unclear', line);
+  assert.equal(paymentDefaults(card).amount, '', line);
+}
+const price = scan('80 % des Gesamtpreises (729,60 EUR)');
+assert.equal(price.amount.value?.amount, 729.6);
+assert.ok(!price.amount.credit);
 const legacyCredit = scan('Energy bill\nAmount due: €50.00 CR');
 legacyCredit.amount = { value: { amount: 50, currency: 'EUR' }, snippet: 'Amount due: €50.00 CR', confidence: 'high' };
 assert.equal(paymentDefaults(legacyCredit).amount, '');
@@ -250,8 +293,26 @@ for (const history of ['Last payment', 'Previous payment', 'Letzte Zahlung', 'De
   assert.equal(moneyDirection(bill).value, 'unclear');
 }
 assert.equal(scan('Previous payment: €80.00\nTotal: €0').amount.value?.amount, 0);
-for (const line of ['Amount due: -€50.00', 'Balance: -50.00', 'Amount due: -35.00 €', 'Amount due: − 35.00 €']) {
-  assert.equal(scan(line).amount.value, null, line);
+// Leading-minus amounts with a currency are credits: show the amount as "Refund to you", never as money to pay.
+for (const [line, amount] of [['Amount due: -€50.00', 50], ['Amount due: -35.00 €', 35], ['Amount due: − 35.00 €', 35]] as const) {
+  const bill = scan(line);
+  assert.equal(bill.amount.value?.amount, amount, line);
+  assert.equal(bill.amount.credit, true, line);
+  assert.equal(moneyDirection(bill).value, 'refund', line);
+  assert.doesNotMatch(bill.nextAction.text, /\bpay\b/i, line);
+  assert.equal(paymentDefaults(bill).amount, '', line);
+}
+// A bare negative number with no currency is still not read as money.
+assert.equal(scan('Balance: -50.00').amount.value, null, 'Balance: -50.00');
+for (const extra of ['', '\nCredit due to you']) {
+  for (const label of ['Amount Due: ', 'Total due: ']) {
+    for (const raw of ['-$142.50', '$-142.50', '-142.50 USD']) {
+      const bill = scan('Energy bill\n' + label + raw + extra);
+      assert.equal(bill.amount.value?.amount, 142.5, label + raw + extra);
+      assert.equal(moneyDirection(bill).value, 'refund', label + raw + extra);
+      assert.equal(paymentDefaults(bill).amount, '', label + raw + extra);
+    }
+  }
 }
 for (const zero of ['$0', '$0.00']) {
   const bill = scan(`Energy bill\nPrevious amount due: $80.00\nAmount due: ${zero}\nNo payment is required.`);

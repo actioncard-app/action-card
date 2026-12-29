@@ -102,6 +102,7 @@ export interface ActionCard {
   ocrConfidence: number | null;
   /** One entry per photographed page (multi-page documents); ocrText is their combined text. Absent on old cards. */
   pages?: PageText[];
+  freePdfTotalPages?: number; // Only set when Free read just the first page of a longer PDF
   /** payment QR code (EPC GiroCode or Swiss QR-bill) found in the photo */
   payQr?: { kind: 'epc' | 'swiss'; iban: string; name: string; amount: number | null; currency: string; reference: string; message?: string };
   /** "when did you receive it?" answer for deadlines that run from receipt (see receipt.ts) */

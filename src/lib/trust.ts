@@ -37,6 +37,7 @@ export function moneyDirection(card: ActionCard): DirectionResult {
   const noPayment = np ? lineAround(text, np.index + 1) : null;
   const money = card.amount.value;
   if (!money || money.amount === 0) return { value: 'unclear', snippet: null, confidence: null, noPayment };
+  if (card.amount.credit) return { value: 'refund', snippet: card.amount.snippet, confidence: card.amount.confidence, noPayment };
   const lines = text.split('\n');
   const starts: number[] = []; let o = 0;
   for (const l of lines) { starts.push(o); o += l.length + 1; }
