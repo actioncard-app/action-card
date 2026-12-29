@@ -1,3 +1,4 @@
+import { usesUsDates } from '../extract/normalize'
 // English text normalization for the on-device neural voice (Kokoro).
 // Turns numbers, money, dates, times, percentages, ordinals, codes and common
 // abbreviations into plain words, because the phonemizer only knows words.
@@ -114,6 +115,7 @@ const ABBR: [RegExp, string][] = [
 const MONTH_ABBR: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 }
 
 export function normalizeEn(input: string): string {
+  const usDates = usesUsDates(input)
   let t = ' ' + input.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d\u201e]/g, '"').replace(/[\u2013\u2014]/g, ' - ') + ' '
   // URLs and emails: read the domain parts plainly
   t = t.replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, m => ' ' + m.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').split('.').join(' dot ') + ' ')
@@ -123,10 +125,10 @@ export function normalizeEn(input: string): string {
   t = t.replace(/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/g, m => ' ' + spellCode(m) + ', ')
   // ISO dates 2026-11-30
   t = t.replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (m, y, mo, d) => dateWords(+d, +mo, +y) ?? m)
-  // 30.11.2026, 30/11/2026, 11/30/2026 (US order only when the first part can't be a day-month)
+  // 30.11.2026, 30/11/2026, 11/30/2026 (ambiguous slashes follow the document currency)
   t = t.replace(/\b(\d{1,2})[./](\d{1,2})[./](\d{4}|\d{2})\b/g, (m, a, b, y) => {
     let d = +a, mo = +b
-    if (mo > 12 && d <= 12) [d, mo] = [mo, d]
+    if (d <= 12 && (mo > 12 || (usDates && m.includes('/')))) [d, mo] = [mo, d]
     return dateWords(d, mo, fullYear(y)) ?? m
   })
   // 30 November 2026 / 30th Nov / November 30, 2026

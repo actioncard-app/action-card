@@ -1,4 +1,4 @@
-import type { Confidence, DocType, Field, Money } from '../types';
+import type { ActionCard, Confidence, DocType, Field, Money } from '../types';
 import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor } from './normalize';
 
 const CUR_SYMBOL: Record<string, string> = { '€': 'EUR', '£': 'GBP', '$': 'USD', 'us$': 'USD', 'r$': 'BRL', 'chf': 'CHF', 'eur': 'EUR', 'euro': 'EUR', 'euros': 'EUR', 'gbp': 'GBP', 'usd': 'USD', 'brl': 'BRL', 'fr.': 'CHF', 'sfr': 'CHF' };
@@ -7,10 +7,10 @@ const CUR = '(€|£|us\\$|r\\$|\\$|chf|eur|euros?|gbp|usd|brl|sfr)';
 const EURO_WORDS = [...new Set(['avro', 'евро', 'євро', 'يورو', 'یورو', 'यूरो', '欧元'].flatMap((w) => [w, fold(w)]))];
 const CUR_AFTER = CUR.replace(')', '|' + EURO_WORDS.join('|') + ')');
 for (const w of EURO_WORDS) CUR_SYMBOL[w] = 'EUR';
-const NUM = '(\\d{1,3}(?:[.,\\u2009 ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?:,-|\\.-)?';
+const NUM = '(\\d{1,3}(?:[.,\\u2009\\u202f ]\\d{3})+(?:[.,]\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)(?:,-|\\.-)?';
 
 export function parseAmount(raw: string): number | null {
-  let s = raw.replace(/[\u2009 ]/g, '').replace(/[,.]-$/, '');
+  let s = raw.replace(/[\u2009\u202f ]/g, '').replace(/[,.]-$/, '');
   const lastDot = s.lastIndexOf('.'), lastComma = s.lastIndexOf(',');
   if (lastDot >= 0 && lastComma >= 0) {
     const dec = lastDot > lastComma ? '.' : ',';
@@ -27,6 +27,17 @@ export function parseAmount(raw: string): number | null {
   }
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+const NO_PAYMENT = phraseRe(['no payment is required', 'no payment is requested', 'no payment required', 'no payment needed', 'nothing to pay', 'does not request any payment', 'keine zahlung', 'nichts zu zahlen', 'aucun paiement', 'rien a payer', 'ningun pago', 'no tiene que pagar', 'nessun pagamento', 'non deve pagare', 'nenhum pagamento', 'nao tem de pagar', 'nao precisa de pagar'], '');
+
+export const noPaymentMatch = (text: string) => NO_PAYMENT.exec(fold(text));
+
+export function paymentRuledOut(card: Pick<ActionCard, 'amount' | 'ocrText' | 'docType'>): boolean {
+  const type = card.docType.value;
+  if (card.amount.value?.amount === 0) return true;
+  if (!type || !['utility_bill', 'parking_fine', 'debt_collection', 'broadcast_fee'].includes(type)) return false;
+  return !!noPaymentMatch(card.ocrText) || /^\s*(?:amount due|total due|balance(?: due)?)\s*:?\s*(?:[€£$]\s*)?[-−]\s*(?:[€£$]\s*)?\d/im.test(card.ocrText);
 }
 
 const GENERIC = ['amount', 'total', 'sum', 'price', 'betrag', 'summe', 'preis', 'montant', 'prix', 'somme', 'importe', 'precio', 'total', 'importo', 'prezzo', 'totale', 'valor', 'montante', 'preco', 'quantia'];
@@ -58,7 +69,7 @@ interface Cand { amount: number; currency: string; start: number; end: number; d
 const BARE_LABELS = ['total due', 'amount due', 'amountdue', 'totaldue', 'balance due', 'balance', 'total to pay', 'to pay', 'amount', 'total',
   'rechnungsbetrag', 'gesamtbetrag', 'zu zahlen', 'betrag', 'summe', 'montant a payer', 'total a payer', 'a payer', 'montant', 'solde',
   'importe a pagar', 'total a pagar', 'a pagar', 'importe', 'importo da pagare', 'totale da pagare', 'da pagare', 'importo', 'totale', 'valor a pagar', 'valor', 'montante'];
-const RE_BARE = new RegExp(`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\\S\\n]*:?[^\\S\\n]*(\\d{1,3}(?:[.,\\u2009 ]\\d{3})*[.,]\\d{2})(?![\\d.,]|[^\\S\\n]?\\d)`, 'g');
+const RE_BARE = new RegExp(`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\\S\\n]*:?[^\\S\\n]*(\\d{1,3}(?:[.,\\u2009\\u202f ]\\d{3})*[.,]\\d{2})(?![\\d.,]|[^\\S\\n]?\\d)`, 'g');
 
 export function findAmounts(text: string): Cand[] {
   const f = foldDoc(text);
@@ -73,12 +84,14 @@ export function findAmounts(text: string): Cand[] {
       const cur = k === 0 ? m[1] : m[2];
       const lostDecimal = k === 0 && !!m[2];
       const num = k === 0 ? (m[2] ? m[2].replace(' ', '.') : m[3]) : m[1];
+      // A sign can precede the symbol or the number, with optional spacing.
+      const lineStart = f.lastIndexOf('\n', m.index - 1) + 1;
+      if (/[-−][^\S\n]*$/.test(f.slice(lineStart, m.index))) continue;
       const amount = parseAmount(num);
-      if (amount === null || amount <= 0) continue;
+      if (amount === null) continue;
       // OCR reads the legal section sign "§" as "$": "$ 41 Abs. 1", "$ 49 StVO" are paragraphs, not dollars
       if (k === 0 && cur === '$' && LEGAL_AFTER.test(f.slice(m.index + m[0].length, m.index + m[0].length + 14))) continue;
       // licence plates, IBANs, phone and reference numbers right before the "amount" (no decimals): "Matrícula 23XR $1" is not money
-      const lineStart = f.lastIndexOf('\n', m.index - 1) + 1;
       if (!/[.,]\d{2}\b/.test(num) && ID_LINE.test(f.slice(Math.max(lineStart, m.index - 24), m.index))) continue;
       // "$8450" right after a symbol with no separator: OCR often drops a faint decimal point ("$84.50").
       // Keep the reading but flag it, so the card never presents a possible 100x amount as certain.
@@ -94,7 +107,7 @@ export function findAmounts(text: string): Cand[] {
   RE_BARE.lastIndex = 0;
   while ((mb = execBounded(RE_BARE, f))) {
     const amount = parseAmount(mb[2]);
-    if (amount === null || amount <= 0) continue;
+    if (amount === null) continue;
     const start = mb.index + mb[0].length - mb[2].length;
     all.push({ amount, currency: docCur, start, end: mb.index + mb[0].length, digits: mb[2].replace(/\D/g, '').length, raw: mb[2], noCurrency: !docCur });
   }
@@ -123,10 +136,12 @@ export function findMoney(text: string, docType: DocType): Field<Money> {
     if (g && 1.5 > score) { score = 1.5; cueStart = g.start; close = g.dist <= 25; }
     const lo = nearestCueBefore(f, c.start, reLower, Math.min(win, 40));
     if (lo) score -= 1;
+    const label = f.slice(f.lastIndexOf('\n', c.start - 1) + 1, c.start);
+    if (/\bprevious\s+(?:amount|balance|total)\b/.test(label)) score -= 4;
     return { c, score, cueStart, close };
   });
   // Implausible picks: "1" / "$1" without decimals and without a strong cue is almost always OCR junk.
-  const usable = scored.filter((x) => !(x.c.amount < 2 && !x.c.decimals && x.score < 3));
+  const usable = scored.filter((x) => x.score >= 3 || x.c.amount >= 2 || (x.c.amount > 0 && x.c.decimals));
   if (!usable.length) return { value: null, snippet: null, confidence: null, note: 'Only implausible amounts were read (e.g. a stray "1"); check the document.' };
   // equal scores: prefer an amount printed with decimals (35,00 €) over a bare number
   usable.sort((a, b) => b.score - a.score || Number(!!b.c.decimals) - Number(!!a.c.decimals));

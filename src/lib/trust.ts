@@ -2,7 +2,7 @@
 // All offline and rule-based. Everything here is derived from the card (OCR text + extracted fields) at render time,
 // so it also works for cards saved before this existed. It never guesses: no keyword evidence means "unclear".
 import type { ActionCard, Confidence } from './types';
-import { findAmounts } from './extract/money';
+import { findAmounts, noPaymentMatch, paymentRuledOut } from './extract/money';
 import { pagesOf } from './pages';
 import type { Key } from './i18n';
 
@@ -24,7 +24,6 @@ const KW: Record<Exclude<Direction, 'unclear'>, RegExp> = {
 // higher wins when several directions appear at the same distance ("Refund to original payment": refund, not pay)
 const PRIORITY: Exclude<Direction, 'unclear'>[] = ['deposit', 'refund', 'fee', 'pay'];
 
-const NO_PAYMENT = words(['no payment is required', 'no payment is requested', 'no payment required', 'no payment needed', 'nothing to pay', 'does not request any payment', 'keine zahlung', 'nichts zu zahlen', 'aucun paiement', 'rien a payer', 'ningun pago', 'no tiene que pagar', 'nessun pagamento', 'non deve pagare', 'nenhum pagamento', 'nao tem de pagar', 'nao precisa de pagar']);
 
 const PAY_INSTRUMENT = /(?:original )?payment method|original payment|mode de paiement|moyen de paiement|forma de pago|metodo de pago|metodo di pagamento|metodo de pagamento|meio de pagamento|zahlungsmittel|zahlungsart/g;
 
@@ -34,10 +33,10 @@ function lineAround(text: string, at: number) {
 
 export function moneyDirection(card: ActionCard): DirectionResult {
   const text = card.ocrText;
-  const np = NO_PAYMENT.exec(fold(text));
+  const np = noPaymentMatch(text);
   const noPayment = np ? lineAround(text, np.index + 1) : null;
   const money = card.amount.value;
-  if (!money) return { value: 'unclear', snippet: null, confidence: null, noPayment };
+  if (!money || money.amount === 0) return { value: 'unclear', snippet: null, confidence: null, noPayment };
   const lines = text.split('\n');
   const starts: number[] = []; let o = 0;
   for (const l of lines) { starts.push(o); o += l.length + 1; }
@@ -57,6 +56,7 @@ export function moneyDirection(card: ActionCard): DirectionResult {
       }
     }
     if (best) {
+      if ((best.d === 'pay' || best.d === 'fee') && (noPayment || paymentRuledOut(card))) return { value: 'unclear', snippet: null, confidence: null, noPayment };
       const snippet = dist === 0 ? lines[best.line].trim() : [lines[Math.min(best.line, hits[0])], lines[Math.max(best.line, hits[0])]].map((s) => s.trim()).join(' / ');
       return { value: best.d, snippet, confidence: dist === 0 ? 'high' : dist === 1 ? 'medium' : 'low', noPayment };
     }

@@ -3,6 +3,7 @@ import { aiAvailable } from '../lib/ai-flag';
 import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
 import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
 import { DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatDateShort, formatMoney, formatAmount, typeLabelUi } from '../lib/templates';
+import { selectDeadline } from '../lib/extract/dates';
 import { calcText } from '../lib/extract/relative';
 import { daysUntil, regenerateActions, statedAmount } from '../lib/extract';
 // jsPDF (~350 KB) is split into its own chunk: fetched when a card is shown (precached by the service worker for offline).
@@ -19,7 +20,7 @@ import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited, shouldCountScan } from '../lib/limits';
 import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminderResult, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
-import { canReadReply, cardStatus, isCardDone } from '../lib/saved';
+import { canReadReply, cardStatus, isCardDone, parseManualAmount } from '../lib/saved';
 import { cameraErrorText } from '../lib/scan-errors';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
 import { statusLabel, tv11 } from '../lib/v11-copy';
@@ -272,9 +273,9 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
         snippetOverride={card.deadline.calc && !card.deadline.edited ? (
           <div className="calc" data-testid="snippet-deadline">
             <blockquote className="snippet"><span className="snippet-label">{t('rule_in_doc')}</span> “{card.deadline.calc.ruleSnippet}”</blockquote>
-            {card.deadline.calc.base
+            {!card.received && (card.deadline.calc.base
               ? <blockquote className="snippet"><span className="snippet-label">{t('start_in_doc', { label: card.deadline.calc.base.label })}</span> “{card.deadline.calc.base.snippet}”</blockquote>
-              : <p className="note">{t('no_start')}</p>}
+              : <p className="note">{t('no_start')}</p>)}
             {card.deadline.calc.resultIso && <div className="math" data-testid="deadline-math">{t('calculation', { calc: calcText(card.deadline.calc, (i) => formatDate(i, L)) })}</div>}
           </div>
         ) : undefined}
@@ -284,7 +285,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
             <ul>
               {card.otherDeadlines!.map((d, i) => (
                 <li key={i}>
-                  {d.iso && <button className="btn tiny ghost" onClick={() => edit({ deadline: { ...card.deadline, value: d.iso, snippet: d.snippet, calc: d.calc, confidence: 'low', edited: true } })}>{t('use')}</button>}
+                  {d.iso && <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline(d), received: undefined })}>{t('use')}</button>}
                   <strong>{d.iso ? formatDate(d.iso, L) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, L))}` : ''}</span>
                 </li>
               ))}
@@ -296,7 +297,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
             <ul>
               {card.datesSeen.map((d, i) => (
                 <li key={i}>
-                  <button className="btn tiny ghost" onClick={() => edit({ deadline: { ...card.deadline, value: d.iso, snippet: d.snippet, edited: true } })}>{t('use')}</button>
+                  <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline({ ...d, kind: d.kind ?? 'deadline' }), received: undefined })}>{t('use')}</button>
                   <strong>{formatDate(d.iso, L)}</strong> <span className="muted">“{d.snippet}”</span>
                 </li>
               ))}
@@ -309,10 +310,10 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
 
       <FieldRow<Money>
         name="amount" label={t('money')} icon={<IconCoins size={16} />} hero field={card.amount} page={pg(card.amount.snippet)}
-        copyValue={card.amount.value ? card.amount.value.amount.toFixed(2) : null}
+        copyValue={stated?.amount.toFixed(2) ?? null}
         dataValue={card.amount.value ? `${card.amount.value.amount} ${card.amount.value.currency}` : ''}
         display={card.amount.value ? formatAmount(card.amount.value, L) : null}
-        onEdit={(v) => edit({ amount: { ...card.amount, value: v, edited: true } })}
+        onEdit={(v) => edit({ amount: { ...card.amount, value: v, note: undefined, edited: true } })}
         renderEditor={(done, cancel) => <MoneyEditor initial={card.amount.value} done={done} cancel={cancel} />}
         meaning={<Meaning card={card} snippet={card.amount.snippet} testid="amount" sentence={money ? t(MEAN_KEY[dir.value], { amount: money }) : null} />}
         extra={<>{card.amount.value && <DirectionLine dir={dir} amountSnippet={card.amount.snippet} />}{(card.amountsSeen?.length ?? 0) > 1 && (
@@ -424,7 +425,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
         />
       )}
 
-      {!limited && <PaymentBox key={card.iban?.value ?? ''} card={card} />}
+      {!limited && <PaymentBox card={card} />}
 
       <FieldRow<Lang>
         name="docLanguage" label={t('doc_language')} field={card.docLanguage} dataValue={card.docLanguage.value ?? ''}
@@ -463,17 +464,24 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
 function MoneyEditor({ initial, done, cancel }: { initial: Money | null; done: (v: Money | null) => void; cancel: () => void }) {
   const t = useT();
   const [amt, setAmt] = useState(initial ? String(initial.amount) : '');
+  const [invalid, setInvalid] = useState(false);
   const [cur, setCur] = useState(initial?.currency ?? 'EUR');
   return (
     <div className="editor">
       <div className="money-edit">
-        <input inputMode="decimal" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="0.00" autoFocus />
+        <input inputMode="decimal" value={amt} aria-invalid={invalid} onChange={(e) => { setAmt(e.target.value); setInvalid(false); }} placeholder="0.00" autoFocus />
         <select value={cur} onChange={(e) => setCur(e.target.value)}>
           {[...new Set([cur, ...CURRENCIES])].map((c) => <option key={c}>{c}</option>)}
         </select>
       </div>
+      {invalid && <p className="alert error small" role="alert">{t('pq_err_amount')}</p>}
       <div className="editor-actions">
-        <button className="btn small primary" onClick={() => { const n = Number(amt.replace(',', '.')); done(amt.trim() && Number.isFinite(n) ? { amount: n, currency: cur } : null); }}>{t('save')}</button>
+        <button className="btn small primary" onClick={() => {
+          if (!amt.trim()) return done(null);
+          const amount = parseManualAmount(amt);
+          if (amount === null) return setInvalid(true);
+          done({ amount, currency: cur });
+        }}>{t('save')}</button>
         <button className="btn small ghost" onClick={cancel}>{t('cancel')}</button>
       </div>
     </div>

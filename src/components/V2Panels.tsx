@@ -1,7 +1,7 @@
 // Card panels added with the v1 features: read aloud + Easy Language, "when did you receive it?", payment QR,
 import { aiAvailable } from '../lib/ai-flag';
 // and the note for letters read in a language without wording rules.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ActionCard, UiLangCode } from '../lib/types';
 import { UI_LANG_NAMES, RTL_LANGS } from '../lib/types';
 import { useLang, useT } from '../lib/i18n';
@@ -11,7 +11,8 @@ import { regenerateActions } from '../lib/extract';
 import { RECEIPT_COUNTRIES, applyReceived, computeFromReceipt } from '../lib/receipt';
 import { guessCountry } from '../lib/hints';
 import { easySentences, speak, speechAvailable, stopSpeaking, SPEECH_LANG, type VoiceGender } from '../lib/speech';
-import { findRecipient, makeEpcPayload } from '../lib/payqr';
+import { parseManualAmount } from '../lib/saved';
+import { makeEpcPayload, paymentDefaults } from '../lib/payqr';
 import { validIban } from '../lib/extract/iban';
 import { IconAlert, IconBank, IconCalendar, IconInfo } from './Icons';
 
@@ -97,13 +98,16 @@ export function ReceivedBox({ card, onChange }: { card: ActionCard; onChange: (c
 }
 
 export function PaymentBox({ card }: { card: ActionCard }) {
+  const defaults = paymentDefaults(card);
+  return <PaymentForm key={JSON.stringify(defaults)} card={card} defaults={defaults} />;
+}
+
+function PaymentForm({ card, defaults }: { card: ActionCard; defaults: ReturnType<typeof paymentDefaults> }) {
   const t = useT();
-  const iban = card.iban?.value ?? '';
   const qr = card.payQr;
-  const eurAmount = card.amount.value && card.amount.value.currency === 'EUR' ? card.amount.value.amount : null;
-  const [name, setName] = useState(() => findRecipient(card.ocrText) ?? '');
-  const [amount, setAmount] = useState(eurAmount !== null ? eurAmount.toFixed(2) : '');
-  const [ref, setRef] = useState(card.reference.value ?? '');
+  const [form, setForm] = useState(defaults);
+  const { iban, name, amount, reference: ref } = form;
+  const revision = useRef(0);
   const [img, setImg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const isEurIban = /^(AT|BE|CY|DE|EE|ES|FI|FR|GR|HR|IE|IT|LT|LU|LV|MC|MT|NL|PT|SI|SK|SM|AD|VA)/.test(iban.replace(/\s/g, ''));
@@ -111,13 +115,21 @@ export function PaymentBox({ card }: { card: ActionCard }) {
   if (!qr && !canMake) return null;
   const norm = (s: string) => s.replace(/\s+/g, '').toUpperCase();
   const mismatch = qr && ((iban && norm(qr.iban) !== norm(iban)) || (qr.amount !== null && card.amount.value && Math.abs(qr.amount - card.amount.value.amount) > 0.005));
+  const change = (patch: Partial<typeof form>) => {
+    revision.current++;
+    setImg(null);
+    setErr(null);
+    setForm({ ...form, ...patch });
+  };
   const make = async () => {
+    const request = ++revision.current;
     setErr(null); setImg(null);
-    const a = amount.trim() ? Number(amount.replace(',', '.')) : null;
-    const r = makeEpcPayload({ iban, name, amount: a !== null && Number.isFinite(a) ? a : a === null ? null : -1, currency: 'EUR', reference: ref });
+    const a = amount.trim() ? parseManualAmount(amount) ?? -1 : null;
+    const r = makeEpcPayload({ iban, name, amount: a, currency: 'EUR', reference: ref });
     if ('error' in r) { setErr(t(r.error)); return; }
     const QR = await import('qrcode');
-    setImg(await QR.toDataURL(r.payload, { errorCorrectionLevel: 'M', margin: 2, width: 360 }));
+    const url = await QR.toDataURL(r.payload, { errorCorrectionLevel: 'M', margin: 2, width: 360 });
+    if (request === revision.current) setImg(url);
   };
   return (
     <section className="panel payqr" data-testid="pay-box">
@@ -138,11 +150,11 @@ export function PaymentBox({ card }: { card: ActionCard }) {
         <>
           <p className="small muted">{t('pq_help')}</p>
           <label className="small" htmlFor="pq-name">{t('pq_recipient')}</label>
-          <input id="pq-name" value={name} onChange={(e) => setName(e.target.value)} data-testid="pay-name" />
+          <input id="pq-name" value={name} onChange={(e) => change({ name: e.target.value })} data-testid="pay-name" />
           <label className="small" htmlFor="pq-amount">{t('money')} (EUR)</label>
-          <input id="pq-amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} data-testid="pay-amount" />
+          <input id="pq-amount" inputMode="decimal" value={amount} onChange={(e) => change({ amount: e.target.value })} data-testid="pay-amount" />
           <label className="small" htmlFor="pq-ref">{t('reference')}</label>
-          <input id="pq-ref" value={ref} onChange={(e) => setRef(e.target.value)} data-testid="pay-ref" />
+          <input id="pq-ref" value={ref} onChange={(e) => change({ reference: e.target.value })} data-testid="pay-ref" />
           <p className="small">IBAN: <code>{iban}</code></p>
           <div className="row-btns"><button className="btn small secondary" onClick={make} data-testid="pay-make">{t('pq_make')}</button></div>
           {err && <p className="alert error small" role="alert" data-testid="pay-error">{err}</p>}

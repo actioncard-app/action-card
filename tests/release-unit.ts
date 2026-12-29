@@ -82,4 +82,113 @@ assert.equal(webResult.result, 'started');
 assert.ok(utterance?.onerror);
 utterance.onerror({ error: 'audio-hardware' } as SpeechSynthesisErrorEvent);
 assert.equal(results[1]?.message, 'audio-hardware');
+
+const { extractRules, regenerateActions } = await import('../src/lib/extract');
+const { addPage, extractPages, readPageQr } = await import('../src/lib/pages');
+const { applyReceived } = await import('../src/lib/receipt');
+const { selectDeadline } = await import('../src/lib/extract/dates');
+const { normalizeEn } = await import('../src/lib/tts/en-normalize');
+const { parseManualAmount } = await import('../src/lib/saved');
+const { moneyDirection } = await import('../src/lib/trust');
+const { summaryParts } = await import('../src/lib/summary');
+const { summaryText } = await import('../src/lib/share');
+const { paymentDefaults, makeEpcPayload, parsePaymentQr } = await import('../src/lib/payqr');
+const { PaymentBox } = await import('../src/components/V2Panels');
+const { default: CardView } = await import('../src/components/CardView');
+const { createElement } = await import('react');
+const { renderToStaticMarkup } = await import('react-dom/server');
+const scan = (text: string) => extractRules(text, { userLanguage: 'en' });
+type Card = ReturnType<typeof scan>;
+const renderCard = (card: Card) => renderToStaticMarkup(createElement(CardView, {
+  current: { card, thumbnail: '', saved: false }, onChange() {}, async onSave() {}, async onSteps() {}, onNew() {},
+}));
+const share = (card: Card) => summaryText(card, 'Bill', String, String);
+assert.equal(scan('Montant à payer : 1\u202f234,56 €').amount.value?.amount, 1234.56);
+for (const line of ['Amount due: -€50.00', 'Balance: -50.00', 'Amount due: -35.00 €', 'Amount due: − 35.00 €']) {
+  assert.equal(scan(line).amount.value, null, line);
+}
+for (const zero of ['$0', '$0.00']) {
+  const bill = scan(`Energy bill\nPrevious amount due: $80.00\nAmount due: ${zero}\nNo payment is required.`);
+  assert.equal(bill.amount.value?.amount, 0);
+  assert.equal(moneyDirection(bill).value, 'unclear');
+  assert.doesNotMatch(summaryParts(bill, { date: String, money: String, type: 'Bill', lang: 'en' })[1].key, /^sum_pay/);
+  assert.doesNotMatch(share(bill), /\bpay (?:by|the|\d)|80/iu);
+}
+assert.equal(moneyDirection(scan('Amount due: $80.00\nNo payment is required.')).value, 'unclear');
+
+const ambiguous = scan('Amount due: €8450\nPayee: Electric Co\nIBAN: DE89370400440532013000');
+assert.equal(ambiguous.amount.value?.alt, 84.5);
+assert.doesNotMatch(renderCard(ambiguous), /data-testid="copy-amount"/);
+assert.doesNotMatch(share(ambiguous), /8,?450/);
+assert.equal(paymentDefaults(ambiguous).amount, '');
+const corrected = (amount: number, reference: string) => regenerateActions({
+  ...ambiguous, amount: { ...ambiguous.amount, value: { amount, currency: 'EUR' }, edited: true },
+  reference: { ...ambiguous.reference, value: reference, edited: true },
+});
+const old = corrected(840, 'OLD');
+const updated = corrected(84, 'NEW');
+assert.match(renderCard(updated), /data-testid="copy-amount"/);
+const key = (card: Card) => PaymentBox({ card }).key;
+assert.notEqual(key(old), key(corrected(84, 'OLD')));
+assert.notEqual(key(old), key(corrected(840, 'NEW')));
+const form = paymentDefaults(updated);
+const generated = makeEpcPayload({ ...form, amount: parseManualAmount(form.amount), currency: 'EUR' });
+assert.ok('payload' in generated);
+assert.equal(parsePaymentQr(generated.payload)?.amount, 84);
+assert.equal(parsePaymentQr(generated.payload)?.reference, 'NEW');
+for (const raw of ['1.234,56', '1,234.56']) assert.equal(parseManualAmount(raw), 1234.56);
+assert.equal(parseManualAmount('1,234'), 1234);
+assert.equal(parseManualAmount('1.23.4'), null);
+
+const digital = { text: 'Issued 2022-01-15\nEffective 2022-02-01\nExpires on 2028-02-01', confidence: 100 };
+const extra = { text: 'Unrelated page', confidence: 85 };
+const pdf = extractPages([digital], 'en', 'en');
+assert.equal(pdf.deadline.value, '2028-02-01');
+assert.equal(addPage(pdf, extra, 'en').deadline.value, '2028-02-01');
+const letter = scan('Date: 01/03/2027\nRespond within 14 days of receipt.');
+assert.equal(letter.deadline.value, '2027-03-15');
+const received = addPage(applyReceived(letter, '2027-03-05', 'FR'), extra, 'en');
+assert.equal(received.deadline.value, '2027-03-19');
+assert.equal(received.deadline.calc?.base?.iso, '2027-03-05');
+assert.equal(received.deadline.calc?.resultIso, received.deadline.value);
+const usBill = scan('Pay $75.00 by 04/05/2027');
+assert.equal(usBill.deadline.value, '2027-04-05');
+assert.match(normalizeEn(usBill.ocrText), /April fifth/);
+assert.match(normalizeEn('Pay £75.00 by 04/05/2027'), /May fourth/);
+for (const event of ['arrival', 'departure', 'appointment']) {
+  const policy = scan('Cancel 48 hours before ' + event);
+  assert.equal(policy.deadline.value, null);
+  assert.ok(policy.nextAction.text.includes(event + ' date'));
+  assert.doesNotMatch(policy.nextAction.text, /received/);
+}
+const choices = scan('Reply by 2027-03-15\nAppointment: 2027-03-30');
+assert.equal(choices.deadline.kind, 'deadline');
+const alternative = choices.datesSeen[1];
+assert.equal(alternative.kind, 'appointment');
+const appointment = selectDeadline({ ...alternative, kind: alternative.kind });
+assert.equal(appointment.kind, 'appointment');
+assert.equal(appointment.note, undefined);
+assert.equal(appointment.calc, undefined);
+
+// Supply raster pixels in place of the browser canvas and run the actual page decoder.
+const QR = await import('qrcode');
+const { modules } = QR.create(generated.payload);
+const size = (modules.size + 8) * 4;
+const data = new Uint8ClampedArray(size * size * 4).fill(255);
+for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+  const row = (y >> 2) - 4, col = (x >> 2) - 4;
+  if (row >= 0 && col >= 0 && row < modules.size && col < modules.size && modules.get(row, col)) {
+    const offset = (y * size + x) * 4;
+    data.fill(0, offset, offset + 3);
+  }
+}
+Object.assign(globalThis, { document: { createElement: () => ({
+  getContext: () => ({ drawImage() {}, getImageData: () => ({ data, width: size, height: size }) }),
+}) } });
+const bmp = { width: size, height: size, close() {} };
+assert.equal(await readPageQr(bmp, true), null);
+const decoded = await readPageQr(bmp, false);
+assert.equal(decoded?.reference, 'NEW');
+assert.equal(extractPages([digital, extra], 'en', 'en', decoded).payQr?.amount, 84);
+assert.equal(addPage(letter, extra, 'en', decoded).payQr?.iban, form.iban.replace(/\s/g, ''));
 console.log('Release regression tests passed');

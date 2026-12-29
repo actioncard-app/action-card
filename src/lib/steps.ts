@@ -2,6 +2,7 @@
 // the card's language (like the next action). Ticks are stored on the card (card.stepsDone), not globally.
 // Order of every entry: [en, de, fr, es, it, pt]. {date} is the deadline in the card language; steps with a
 // date have a variant without it for cards where no deadline was found.
+import { paymentRuledOut } from './extract/money';
 import type { ActionCard, DocType, Lang } from './types';
 import { LANGS } from './types';
 import { CHECK_REQUEST, formatDate } from './templates';
@@ -137,7 +138,7 @@ export function stepsFor(card: ActionCard): string[] {
     else if (date) steps[2] = CHECK_REQUEST[L].replace('{date}', date);
     return steps;
   }
-  const list = STEPS[type];
+  const list = STEPS[paymentRuledOut(card) ? 'unknown' : type];
   return list.map((s) => (date && s.d ? s.d[IDX[L]].split('{date}').join(date) : s.n[IDX[L]]));
 }
 /** Toggle a tick; returns the new card. */

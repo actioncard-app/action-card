@@ -19,6 +19,8 @@ export function fold(s: string): string {
   return out;
 }
 
+export const usesUsDates = (text: string) => /\$|usd/i.test(text);
+
 /** Light OCR clean-up that keeps line structure. */
 export function cleanOcr(text: string): string {
   return text
@@ -26,7 +28,7 @@ export function cleanOcr(text: string): string {
     .replace(/[\u2018\u2019\u00b4`]/g, "'")
     .replace(/[\u201c\u201d\u201e]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
-    .replace(/\u00a0/g, ' ')
+    .replace(/[\u00a0\u202f]/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .split('\n').map(dejunkLine).join('\n')

@@ -71,7 +71,7 @@ export interface DeadlineCalc {
 }
 export interface OtherDeadline { iso: string | null; kind: DeadlineKind; snippet: string; calc?: DeadlineCalc; note?: string }
 
-export interface DateSeen { iso: string; snippet: string; precision: 'day' | 'month' }
+export interface DateSeen { iso: string; kind?: DeadlineKind; snippet: string; precision: 'day' | 'month' }
 
 /** OCR text of one photographed page. */
 export interface PageText { text: string; confidence: number | null }

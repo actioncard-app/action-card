@@ -35,6 +35,7 @@ export interface ReceiptStep { key: 'rcv_posted' | 'rcv_deemed' | 'rcv_received'
 export interface ReceiptResult {
   rule: ReceiptRule;
   startIso: string;
+  safeStart: string;
   /** deadline counted from the start the law gives */
   resultIso: string;
   /** earlier date to act by when the start is uncertain (otherwise = resultIso) */
@@ -74,7 +75,7 @@ export function computeFromReceipt(calc: DeadlineCalc, receivedIso: string, post
   const resultIso = period(startIso), safeIso = period(safeStart);
   steps.push({ key: 'rcv_result', vars: { rule: calc.ruleSnippet, date: resultIso } });
   if (safeIso !== resultIso) steps.push({ key: 'rcv_safer', vars: { date: safeIso } });
-  return { rule, startIso, resultIso, safeIso, steps };
+  return { rule, startIso, safeStart, resultIso, safeIso, steps };
 }
 
 /** Apply the user's received date to the card: the deadline becomes the SAFER date; the calculation is kept. */
@@ -83,9 +84,10 @@ export function applyReceived(card: ActionCard, receivedIso: string, country: st
   if (!calc || calc.anchor !== 'receipt') return card;
   const posted = calc.base && calc.base.label === 'document date' ? calc.base.iso : (card.received?.postedIso ?? null);
   const r = computeFromReceipt(calc, receivedIso, posted, country, card.docType.value);
+  const base = { iso: r.safeStart, snippet: r.safeStart, label: r.safeStart === receivedIso ? 'receipt date' : 'deemed receipt date' };
   return {
     ...card,
     received: { iso: receivedIso, country, postedIso: posted },
-    deadline: { ...card.deadline, value: r.safeIso, confidence: r.rule.verified ? 'medium' : 'low', calc: { ...calc, resultIso: r.safeIso } },
+    deadline: { ...card.deadline, value: r.safeIso, confidence: r.rule.verified ? 'medium' : 'low', snippet: calc.ruleSnippet, note: undefined, calc: { ...calc, base, resultIso: r.safeIso } },
   };
 }

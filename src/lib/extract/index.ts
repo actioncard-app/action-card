@@ -4,11 +4,11 @@ import { cleanOcr } from './normalize';
 import { detectLanguage } from './language';
 import { detectDocType } from './doctype';
 import { findDeadline } from './dates';
-import { findMoney, listAmounts } from './money';
+import { findMoney, listAmounts, paymentRuledOut } from './money';
 import { findReference, findLabelQuote } from './reference';
 import { findIban } from './iban';
 import { hotelStatus } from './hotel';
-import { nextActionText, replyText, REL_UNKNOWN } from '../templates';
+import { nextActionText, replyText, missingStart } from '../templates';
 
 export { detectLanguage } from './language';
 
@@ -17,7 +17,7 @@ export function newId(): string {
 }
 
 /** Offline, rule-based extraction. Never invents values: anything not found stays null ("Not found"). */
-export function extractRules(rawText: string, opts: { userLanguage: Lang; docLanguage?: Lang | null; ocrConfidence?: number | null }): ActionCard {
+export function extractRules(rawText: string, opts: { userLanguage: Lang; docLanguage?: Lang | null; ocrConfidence?: number | null; repairYears?: boolean }): ActionCard {
   const text = cleanOcr(rawText);
   const detected = detectLanguage(text);
   const docLanguage = opts.docLanguage
@@ -25,7 +25,7 @@ export function extractRules(rawText: string, opts: { userLanguage: Lang; docLan
     : { value: detected.value, snippet: null, confidence: detected.confidence, note: detected.value ? 'Detected from common words in the text.' : 'Could not detect the language.' };
   const docType = detectDocType(text);
   const type: DocType = docType.value ?? 'unknown';
-  const dl = findDeadline(text, type, docLanguage.value);
+  const dl = findDeadline(text, type, docLanguage.value, opts.repairYears ?? (opts.ocrConfidence !== 100));
   const amount = findMoney(text, type);
   const reference = findReference(text);
   const card: ActionCard = {
@@ -59,8 +59,10 @@ export function regenerateActions(card: ActionCard): ActionCard {
   const status = type === 'hotel_cancellation' ? hotelStatus(card.ocrText) : 'active';
   if (!card.nextAction.edited) {
     // a Guess amount (or one with two possible readings) is never stated as fact in the next step
-    let text = nextActionText(type, card.userLanguage, card.deadline.value, statedAmount(card.amount), card.docLanguage.value, status);
-    if (!card.deadline.value && card.deadline.calc) text += ' ' + REL_UNKNOWN[card.userLanguage].replace('{rule}', card.deadline.calc.ruleSnippet);
+    const neutral = paymentRuledOut(card);
+    let text = nextActionText(neutral ? 'unknown' : type, card.userLanguage, card.deadline.value,
+      statedAmount(card.amount), neutral ? card.userLanguage : card.docLanguage.value, status);
+    if (!card.deadline.value && card.deadline.calc) text += ' ' + missingStart(card.deadline.calc, card.userLanguage);
     out.nextAction = { text };
   }
   if (!card.reply.edited) {

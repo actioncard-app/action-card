@@ -1,5 +1,5 @@
 import type { HotelStatus } from './extract/hotel';
-import type { DocType, Lang } from './types';
+import type { DeadlineCalc, DocType, Lang } from './types';
 import { TYPE_LABEL_EXTRA as V1_TYPE_EXTRA } from './templates-v1';
 import { V1_LABEL, V1_NEXT, V1_REPLY } from './templates-v1';
 
@@ -338,14 +338,28 @@ export function replyText(type: DocType, lang: Lang, ref: string | null, ownLang
 }
 
 /** Appended when the document only gives a relative deadline whose start date is not printed. */
-export const REL_UNKNOWN: T = {
-  en: 'The document gives a relative deadline: “{rule}”. Its start date is not printed, so work out the date from when you received it.',
-  de: 'Das Dokument nennt eine relative Frist: „{rule}“. Das Startdatum steht nicht darauf; rechnen Sie ab dem Tag, an dem Sie es erhalten haben.',
-  fr: "Le document indique un délai relatif : « {rule} ». La date de départ n'est pas imprimée ; comptez à partir du jour où vous l'avez reçu.",
-  es: 'El documento indica un plazo relativo: «{rule}». La fecha de inicio no aparece; cuente desde el día en que lo recibió.',
-  it: 'Il documento indica un termine relativo: «{rule}». La data di inizio non è stampata; conta dal giorno in cui lo hai ricevuto.',
-  pt: 'O documento indica um prazo relativo: «{rule}». A data de início não está impressa; conte a partir do dia em que o recebeu.',
+const START_DATE: Record<DeadlineCalc['anchor'], T> = {
+  arrival: { en: 'arrival date', de: 'Anreisedatum', fr: 'la date d’arrivée', es: 'la fecha de llegada', it: 'la data di arrivo', pt: 'a data de chegada' },
+  departure: { en: 'departure date', de: 'Abreisedatum', fr: 'la date de départ', es: 'la fecha de salida', it: 'la data di partenza', pt: 'a data de partida' },
+  appointment: { en: 'appointment date', de: 'Termin', fr: 'la date du rendez-vous', es: 'la fecha de la cita', it: 'la data dell’appuntamento', pt: 'a data da marcação' },
+  'move-in': { en: 'move-in date', de: 'Einzugsdatum', fr: 'la date d’emménagement', es: 'la fecha de mudanza', it: 'la data del trasloco', pt: 'a data da mudança' },
+  issue: { en: 'issue date', de: 'Ausstellungsdatum', fr: 'la date d’émission', es: 'la fecha de emisión', it: 'la data di emissione', pt: 'a data de emissão' },
+  receipt: { en: 'date you received it', de: 'Empfangsdatum', fr: 'la date de réception', es: 'la fecha de recepción', it: 'la data di ricezione', pt: 'a data de receção' },
+  unspecified: { en: 'start date', de: 'Startdatum', fr: 'la date de début', es: 'la fecha de inicio', it: 'la data di inizio', pt: 'a data de início' },
 };
+
+export function missingStart(calc: DeadlineCalc, lang: Lang): string {
+  const date = START_DATE[calc.anchor][lang];
+  const rule = calc.ruleSnippet;
+  return {
+    en: `“${rule}” Check the ${date} to calculate the deadline.`,
+    de: `„${rule}“ Für die Berechnung der Frist benötigen Sie diese Angabe (${date}).`,
+    fr: `« ${rule} » Vérifiez ${date} pour calculer le délai.`,
+    es: `«${rule}» Compruebe ${date} para calcular el plazo.`,
+    it: `«${rule}» Verifica ${date} per calcolare la scadenza.`,
+    pt: `«${rule}» Confirme ${date} para calcular o prazo.`,
+  }[lang];
+}
 
 /** Document type name in any UI language (six card languages, else the UI-only table, else English). */
 export function typeLabelUi(type: DocType, ul: string): string {

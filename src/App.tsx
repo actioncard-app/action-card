@@ -3,14 +3,13 @@ import { AI_ENABLED, aiAvailable } from './lib/ai-flag';
 import type { ActionCard, ReadLang, SavedCard } from './lib/types';
 import { ruleLang, withReadLanguage } from './lib/readlang';
 import { cardLang, RTL_LANGS } from './lib/types';
-import { addPage, keepEdits, pagesOf } from './lib/pages';
+import { addPage, extractPages, keepEdits, pagesOf, readPageQr } from './lib/pages';
 import { setIntroSeen } from './lib/sample';
 import { loadSettings, saveSettings, type Settings } from './lib/settings';
 import type { OcrProgress } from './lib/ocr';
 // OCR code (tesseract.js client + image pipeline) is its own chunk, warmed right after first paint.
 const loadOcr = () => import('./lib/ocr');
 import { extractRules } from './lib/extract';
-import { combinePages, combinedConfidence } from './lib/pages';
 import { cancelAllReminders, reconcileCardReminders, isNative } from './lib/native';
 import { stopSpeaking } from './lib/speech';
 import { loadBitmap, drawScaled, canvasToBlob, normalizeImage } from './lib/image';
@@ -150,7 +149,7 @@ export default function App() {
       const { runOcr } = await loadOcr();
       const ocr = await runOcr(file, lang, setProgress);
       // a payment QR code on the letter (GiroCode / Swiss QR-bill) is read on the phone too
-      const qr = coreLimited(proOwned) ? null : await import('./lib/payqr').then((m) => m.decodeQrFromImage(bmp)).catch(() => null);
+      const qr = await readPageQr(bmp, coreLimited(proOwned));
       return { thumb, photo, ocr, qr };
     } finally {
       if ('close' in bmp) bmp.close();
@@ -218,6 +217,7 @@ export default function App() {
       const texts: { text: string; confidence: number | null }[] = [];
       const photos: Blob[] = [];
       let thumb = '';
+      let qr: ActionCard['payQr'] | null = null;
       let pdfLang: ReadLang | null = null;
       for (let i = 0; i < pages.length; i++) {
         const p = pages[i];
@@ -226,6 +226,7 @@ export default function App() {
         try {
           const bmp = await loadBitmap(p.image);
           try {
+            qr ??= await readPageQr(bmp, limited);
             if (i === 0) thumb = drawScaled(bmp, 360).toDataURL('image/jpeg', 0.7);
             photos.push(await canvasToBlob(drawScaled(bmp, 1600), 'image/jpeg', 0.82));
           } finally {
@@ -240,11 +241,9 @@ export default function App() {
           }
         } finally { URL.revokeObjectURL(url); }
       }
-      const conf = combinedConfidence(texts);
-      let card = withReadLanguage(extractRules(combinePages(texts), { userLanguage: cardLang(settings.userLanguage), docLanguage: ruleLang(settings.docLanguage), ocrConfidence: conf }), settings.docLanguage === 'auto' ? pdfLang : settings.docLanguage);
-      card.pages = texts;
+      let card = withReadLanguage(extractPages(texts, cardLang(settings.userLanguage), ruleLang(settings.docLanguage), qr), settings.docLanguage === 'auto' ? pdfLang : settings.docLanguage);
       const note = [texts.every((x) => x.confidence === 100) ? t('pdf_text_layer') : '', limited && total > 1 ? t('core_pdf_first') : total > pages.length ? t('pdf_truncated', { n: pages.length, m: total }) : ''].filter(Boolean).join(' ');
-      card = await finish(card, conf);
+      card = await finish(card, card.ocrConfidence);
       if (note) card = { ...card, modeNote: [note, card.modeNote].filter(Boolean).join(' ') };
       if (revision !== dataRevision.current) return;
       setCurrent({ card, thumbnail: thumb, photo: photos[0], morePhotos: photos.length > 1 ? photos.slice(1) : undefined, saved: false });
@@ -298,9 +297,9 @@ export default function App() {
       file = await normalizeImage(file);
       if (!(await photoLooksOk(file))) return;
       const docLang = c.card.docLanguage.value ?? c.card.readLanguage ?? null;
-      const { photo, ocr } = await readPhoto(file, docLang ?? settings.docLanguage);
+      const { photo, ocr, qr } = await readPhoto(file, docLang ?? settings.docLanguage);
       const pinned = c.card.docLanguage.edited ? c.card.docLanguage.value : ruleLang(settings.docLanguage);
-      let card = addPage(c.card, { text: ocr.text, confidence: ocr.confidence }, pinned);
+      let card = addPage(c.card, { text: ocr.text, confidence: ocr.confidence }, pinned, qr);
       if (c.card.readLanguage) card = withReadLanguage(card, c.card.readLanguage);
       card = keepEdits(c.card, await finish(card, card.ocrConfidence));
       if (revision !== dataRevision.current) return;

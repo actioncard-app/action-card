@@ -1,4 +1,5 @@
 import { DIR_KEY, moneyDirection } from './trust';
+import { statedAmount } from './extract';
 import { stepsFor } from './steps';
 // Calendar reminder (.ics) and a short plain-text summary for sharing. Pure functions + tiny DOM helpers; no network.
 import type { ActionCard } from './types';
@@ -37,10 +38,11 @@ export function buildIcs(card: ActionCard, title: string, now = new Date(), t: T
 }
 
 export function summaryText(card: ActionCard, title: string, fmtDate: (iso: string) => string, fmtMoney: (a: number, c: string) => string, t: TFn = makeT('en')): string {
+  const amount = statedAmount(card.amount);
   return [
     title,
     card.deadline.value ? t('sh_deadline', { v: fmtDate(card.deadline.value) }) : '',
-    card.amount.value ? t('sh_amount', { v: `${fmtMoney(card.amount.value.amount, card.amount.value.currency)} (${t(DIR_KEY[moneyDirection(card).value])})` }) : '',
+    amount ? t('sh_amount', { v: `${fmtMoney(amount.amount, amount.currency)} (${t(DIR_KEY[moneyDirection(card).value])})` }) : '',
     card.reference.value ? t('sh_ref', { v: card.reference.value }) : '',
     card.iban?.value ? `${t('iban')}: ${card.iban.value}` : '',
     t('sh_next', { v: card.nextAction.text }),

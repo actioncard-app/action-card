@@ -4,10 +4,23 @@
 //    app; LetterScan never pays anything.
 //  - parsePaymentQr: reads an EPC ("BCD") or Swiss QR-bill ("SPC", Swiss Payment Standards 2.x) payload found in the
 //    photo (decoded with jsQR in decodeQrFromImage).
+import type { ActionCard } from './types';
+import { paymentRuledOut } from './extract/money';
+import { statedAmount } from './extract';
 import { validIban } from './extract/iban';
 
 export interface PayData { iban: string; name: string; amount: number | null; currency: string; reference: string; bic?: string }
 export interface PayQr extends PayData { kind: 'epc' | 'swiss'; refType?: string; message?: string }
+
+export function paymentDefaults(card: ActionCard) {
+  const money = statedAmount(card.amount);
+  return {
+    iban: card.iban?.value ?? '',
+    name: findRecipient(card.ocrText) ?? '',
+    amount: money?.currency === 'EUR' && money.amount > 0 && !paymentRuledOut(card) ? money.amount.toFixed(2) : '',
+    reference: card.reference.value ?? '',
+  };
+}
 
 const clean = (s: string, max: number) => s.replace(/[\r\n]+/g, ' ').trim().slice(0, max);
 

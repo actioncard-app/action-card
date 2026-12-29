@@ -1,7 +1,7 @@
 import { hotelActionDate, hotelStatus } from './hotel';
-import type { Confidence, DateSeen, DeadlineCalc, DeadlineKind, DocType, Field, OtherDeadline } from '../types';
+import type { ActionCard, Confidence, DateSeen, DeadlineCalc, DeadlineKind, DocType, Field, OtherDeadline } from '../types';
 import { findRelativeDeadlines } from './relative';
-import { execBounded, fold, foldDoc, registerVocab, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
+import { execBounded, fold, foldDoc, registerVocab, usesUsDates, phraseRe, nearestCueBefore, snippetFor, lines, lineAt } from './normalize';
 
 // Month names (folded) in en, de, fr, es, it, pt, incl. common abbreviations.
 const MONTHS: [string, number][] = [];
@@ -48,7 +48,7 @@ function digitFix(f: string): string {
     .replace(/(\d)[lI|](?=\d)/g, (_m, digit) => digit + '1');
 }
 
-export function findDates(text: string, opts: { englishUS?: boolean } = {}): DateCand[] {
+export function findDates(text: string, opts: { englishUS?: boolean; repairYears?: boolean } = {}): DateCand[] {
   const f = digitFix(foldDoc(text));
   const out: DateCand[] = [];
   const taken: [number, number][] = [];
@@ -110,7 +110,7 @@ export function findDates(text: string, opts: { englishUS?: boolean } = {}): Dat
     const mo = MONTH_MAP.get(m[1])!, y = +m[2];
     push({ iso: iso(y, mo, lastDay(y, mo)), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'month', ambiguous: false });
   }
-  repairYears(out);
+  if (opts.repairYears !== false) repairYears(out);
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -182,7 +182,8 @@ export interface DeadlineResult { field: Field<string> & { kind: DeadlineKind; c
 function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[], cancelled: boolean): { field: Field<string> & { kind: DeadlineKind }; score: number; seen: DateSeen[] } {
   const f = digitFix(foldDoc(text));
   const ls = lines(text);
-  const seen: DateSeen[] = cands.map((c) => ({ iso: c.iso, snippet: snippetFor(text, c.start, c.end), precision: c.precision }));
+  const byDate = new Map<DateCand, DateSeen>(cands.map(c => [c, { iso: c.iso, snippet: snippetFor(text, c.start, c.end), precision: c.precision }]));
+  const seen = [...byDate.values()];
   const notFound = { field: { value: null, snippet: null, confidence: null, kind: (docType === 'medicine_label' ? 'expiry' : 'deadline') as DeadlineKind }, seen, score: 0 };
   if (cancelled) {
     cands = cands.filter(c => c.precision === 'day' && hotelActionDate(text.slice(0, c.start)));
@@ -221,6 +222,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     // month-only dates are only plausible as expiry dates
     if (c.precision === 'month' && best.kind !== 'expiry') best.score -= 1.5;
     if (c.ambiguous) best.score -= 0.3;
+    byDate.get(c)!.kind = best.kind;
     return best;
   });
 
@@ -251,8 +253,12 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
   };
 }
 
-export function findDeadline(text: string, docType: DocType, docLang: string | null): DeadlineResult {
-  const cands = findDates(text, { englishUS: docLang === 'en' && /\$|usd/i.test(text) });
+export function selectDeadline(d: OtherDeadline): ActionCard['deadline'] {
+  return { value: d.iso, kind: d.kind, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', edited: true };
+}
+
+export function findDeadline(text: string, docType: DocType, docLang: string | null, repairYears = true): DeadlineResult {
+  const cands = findDates(text, { repairYears, englishUS: (docLang === 'en' || !docLang) && usesUsDates(text) });
   const cancelled = docType === 'hotel_cancellation' && hotelStatus(text) !== 'active';
   const abs = findAbsoluteDeadline(text, docType, cands, cancelled);
   if (cancelled) {

@@ -1,9 +1,23 @@
 // Multi-page documents: each photo is OCR'd on its own, the texts are combined (in page order) and the card is
 // re-extracted from the combined text. Values the user edited are kept. Snippets are mapped back to their page.
-import type { ActionCard, PageText } from './types';
-import { extractRules } from './extract';
+import type { ActionCard, Lang, PageText } from './types';
+import { extractRules, regenerateActions } from './extract';
 import { cleanOcr } from './extract/normalize';
-import { regenerateActions } from './extract';
+import type { PayQr } from './payqr';
+
+export async function readPageQr(image: ImageBitmap | HTMLImageElement, limited: boolean): Promise<PayQr | null> {
+  if (limited) return null;
+  return import('./payqr').then(m => m.decodeQrFromImage(image)).catch(() => null);
+}
+
+export function extractPages(pages: PageText[], userLanguage: Lang, docLanguage: Lang | null, qr?: PayQr | null): ActionCard {
+  // Preserve digital text even when scanned pages lower the document average.
+  const card = extractRules(combinePages(pages), {
+    userLanguage, docLanguage, ocrConfidence: combinedConfidence(pages),
+    repairYears: !pages.some(p => p.confidence === 100),
+  });
+  return { ...card, pages, payQr: qr ?? undefined };
+}
 
 export const pagesOf = (card: ActionCard): PageText[] => card.pages?.length ? card.pages : [{ text: card.ocrText, confidence: card.ocrConfidence }];
 
@@ -24,7 +38,7 @@ export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
     received: prev.received, payQr: prev.payQr ?? next.payQr, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
   if (prev.docLanguage.edited) out.docLanguage = prev.docLanguage;
   if (prev.docType.edited) out.docType = prev.docType;
-  if (prev.deadline.edited) out.deadline = prev.deadline;
+  if (prev.deadline.edited || (prev.received && prev.deadline.calc?.anchor === 'receipt')) out.deadline = prev.deadline;
   if (prev.amount.edited) out.amount = prev.amount;
   if (prev.reference.edited) out.reference = prev.reference;
   if (prev.iban?.edited) out.iban = prev.iban;
@@ -36,10 +50,9 @@ export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
 }
 
 /** New card from all pages (rules), keeping the user's edits from the previous version of the card. */
-export function addPage(prev: ActionCard, page: PageText, docLanguageChoice: ActionCard['docLanguage']['value'] | null): ActionCard {
+export function addPage(prev: ActionCard, page: PageText, docLanguageChoice: Lang | null, qr?: PayQr | null): ActionCard {
   const pages = [...pagesOf(prev), page];
-  const fresh = extractRules(combinePages(pages), { userLanguage: prev.userLanguage, docLanguage: docLanguageChoice, ocrConfidence: combinedConfidence(pages) });
-  return keepEdits(prev, { ...fresh, pages });
+  return keepEdits(prev, extractPages(pages, prev.userLanguage, docLanguageChoice, qr));
 }
 
 const norm = (s: string) => cleanOcr(s).replace(/\s+/g, ' ').toLowerCase();
