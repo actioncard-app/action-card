@@ -26,6 +26,10 @@ on:
         description: 'Enable LetterScan Pro subscriptions and free Core limits'
         type: boolean
         default: true
+      signed_runner:
+        description: 'Hosted macOS image for the signed TestFlight job (macos-15 or macos-26)'
+        type: string
+        default: 'macos-15'
 
 permissions:
   contents: read
@@ -82,7 +86,7 @@ jobs:
     name: Signed archive + TestFlight upload
     needs: simulator
     if: github.event_name == 'workflow_dispatch' && inputs.testflight
-    runs-on: macos-15
+    runs-on: ${{ inputs.signed_runner || 'macos-15' }}
     timeout-minutes: 90
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
