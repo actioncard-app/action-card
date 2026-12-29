@@ -70,11 +70,12 @@ export async function listVoices(): Promise<VoiceInfo[]> {
   if (!webSpeech()) return [];
   let vs = speechSynthesis.getVoices();
   if (!vs.length) { await new Promise((ok) => { speechSynthesis.addEventListener?.('voiceschanged', ok, { once: true }); setTimeout(ok, 1500); }); vs = speechSynthesis.getVoices(); }
-  return vs.map(webVoiceInfo);
+  return vs.filter(v => v.localService === true).map(webVoiceInfo);
 }
 
 /** Kept for old callers: a Web Speech voice for the language, or null. */
 export function voiceFor(lang: string, voices: SpeechSynthesisVoice[] = webSpeech() ? speechSynthesis.getVoices() : []): SpeechSynthesisVoice | null {
+  voices = voices.filter(v => v.localService === true);
   const p = pickVoice(voices.map(webVoiceInfo), lang).voice;
   return p ? voices.find((v) => (v.voiceURI || v.name) === p.id) ?? null : null;
 }
@@ -118,10 +119,12 @@ export async function speak(text: string, lang: string, onEnd?: (error?: Error) 
   }
   if (gen !== speakGen) return stopped();
   speechSynthesis.cancel();
+  const wv = voice ? speechSynthesis.getVoices().find((v) => v.localService === true && (v.voiceURI || v.name) === voice.id) : undefined;
+  if (!wv) return { result: 'no-voice' };
   const u = new SpeechSynthesisUtterance(text);
-  const wv = voice ? speechSynthesis.getVoices().find((v) => (v.voiceURI || v.name) === voice.id) : undefined;
-  u.lang = wv?.lang ?? lang;
-  if (wv) { try { u.voice = wv; } catch { /* keep lang only */ } }
+  u.lang = wv.lang;
+  try { u.voice = wv; } catch { return { result: 'no-voice' }; }
+  if (u.voice !== wv) return { result: 'no-voice' };
   u.rate = 0.95; u.pitch = 1;
   u.onend = () => onEnd?.();
   u.onerror = ({ error }) => {

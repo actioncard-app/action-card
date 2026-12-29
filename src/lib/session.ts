@@ -1,5 +1,5 @@
 // Keeps the card on screen across a reload (app update, iOS tab discard) for this browser tab only (sessionStorage).
-// Cleared when a new scan starts. Photos are stored as data URLs when they fit; otherwise only the thumbnail is kept.
+// Cleared when the card closes. Photos are stored as data URLs when they fit; otherwise only the thumbnail is kept.
 import type { ActionCard } from './types';
 
 const KEY = 'action-card-current';
@@ -15,20 +15,24 @@ function fromDataUrl(u: unknown): Blob | undefined {
 }
 
 let revision = 0;
-export async function rememberCurrent(c: SessionCard | null): Promise<void> {
+export async function rememberCurrent(c: SessionCard | null): Promise<boolean> {
   const ticket = ++revision;
   try {
-    if (!c) { sessionStorage.removeItem(KEY); return; }
+    if (!c) { sessionStorage.removeItem(KEY); return true; }
     const base = { card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
     let photo: string | undefined, morePhotos: string[] | undefined;
     try {
       photo = c.photo ? await toDataUrl(c.photo) : undefined;
       morePhotos = c.morePhotos ? await Promise.all(c.morePhotos.map(toDataUrl)) : undefined;
     } catch { photo = undefined; morePhotos = undefined; }
-    if (ticket !== revision) return;
+    if (ticket !== revision) return false;
     try { sessionStorage.setItem(KEY, JSON.stringify({ ...base, photo, morePhotos })); }
-    catch { sessionStorage.setItem(KEY, JSON.stringify(base)); } // quota: keep the card without the big photos
-  } catch { /* storage unavailable (private mode quirks): nothing to restore later */ }
+    catch {
+      sessionStorage.setItem(KEY, JSON.stringify(base));
+      return false; // Keep the tab open while the full scan cannot be restored.
+    }
+    return (!c.photo || !!photo) && (!c.morePhotos?.length || !!morePhotos);
+  } catch { return false; }
 }
 
 export function restoreCurrent(): SessionCard | null {

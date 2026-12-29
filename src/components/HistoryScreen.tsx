@@ -15,7 +15,7 @@ import { BundleButton } from './BackupPanel';
 import { Paywall, ProCtx } from './ProPanel';
 import RenewalsPanel from './RenewalsPanel';
 
-export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: SavedCard) => void; userLanguage: UiLangCode }) {
+export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onDeleted: (id: string) => void; onOpen: (c: SavedCard) => void; userLanguage: UiLangCode }) {
   const t = useT();
   const pro = useContext(ProCtx);
   const [view, setView] = useState<'letters' | 'renewals'>('letters');
@@ -44,7 +44,9 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
 
   useEffect(() => { isStoragePersisted().then(setPersisted); }, []);
   const installed = isInstalled() || isNative(); // the iOS app's storage is not evicted like a browser tab's
-  const refresh = () => listCards().then(setCards).catch(() => setCards([]));
+  const [storageError, setStorageError] = useState('');
+  const refresh = () => listCards().then(items => { setCards(items); setStorageError(''); })
+    .catch(() => setStorageError('Could not load saved letters. Check local storage.'));
   useEffect(() => { refresh(); }, []);
 
   const openManualForm = () => {
@@ -86,12 +88,20 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
   };
 
   const handleDelete = async (id: string) => {
-    await deleteCard(id);
+    try { await deleteCard(id); }
+    catch { setStorageError('Could not delete this letter. Check local storage.'); return; }
+    onDeleted(id);
+    setCards(items => items?.filter(item => item.id !== id) ?? null);
     await cancelCardReminders(id).catch(() => alert('Could not cancel reminders.'));
     setConfirm(null);
     refresh();
   };
 
+  if (storageError) return <div className="history screen">
+    <h2>{t('saved_cards')}</h2>
+    <p role="alert">{storageError}</p>
+    <button className="btn secondary" onClick={refresh}>Retry</button>
+  </div>;
   if (!cards) return <div className="history screen"><h2>{t('saved_cards')}</h2><div className="sk sk-block" aria-label={t('loading')} /></div>;
 
   const dash = dashboardGroups(filterCards(cards, 'all', query, userLanguage));

@@ -1,3 +1,4 @@
+import type { Directory } from '@capacitor/filesystem';
 // Native (iOS app via Capacitor) features. The web/PWA build is unchanged: every function checks isNative() first
 // and the plugin code is only imported (dynamic import) inside the native app. Everything stays on the device.
 import { Capacitor, registerPlugin } from '@capacitor/core';
@@ -7,7 +8,7 @@ export const isNative = (): boolean => Capacitor.isNativePlatform();
 
 /** Minimal LocalNotifications adapter so reminder scheduling & cancellation can also be verified in unit tests. */
 export interface NotifDriver {
-  getPending?(): Promise<{ notifications: { id: number; schedule?: { at?: Date | string | number }; extra?: { owner?: string } }[] }>;
+  getPending?(): Promise<{ notifications: { id: number; title?: string; body?: string; schedule?: { at?: Date | string | number }; extra?: { owner?: string } }[] }>;
   checkPermissions(): Promise<{ display: string }>;
   requestPermissions(): Promise<{ display: string }>;
   cancel(opts: { notifications: { id: number }[] }): Promise<unknown>;
@@ -100,46 +101,86 @@ function serialized<T>(work: () => Promise<T>) {
 }
 
 type Request = Parameters<NotifDriver['schedule']>[0]['notifications'][number];
-interface ReconcileResult { count: number; denied: boolean; at: number[] }
-function reconcile(owner: string, ids: number[], requests: Request[] = []): Promise<ReconcileResult> {
+const DEFERRED_KEY = 'letterscan.deferred-reminders.v1';
+let testQueue: Request[] = [];
+
+function readDeferred(): Request[] {
+  if (customNotifDriver && typeof localStorage === 'undefined') return testQueue;
+  const stored: Request[] = JSON.parse(localStorage.getItem(DEFERRED_KEY) ?? '[]');
+  return stored.map(r => ({ ...r, schedule: { ...r.schedule, at: new Date(r.schedule.at) } }));
+}
+
+function writeDeferred(items: Request[]) {
+  if (customNotifDriver && typeof localStorage === 'undefined') testQueue = items;
+  else if (items.length) localStorage.setItem(DEFERRED_KEY, JSON.stringify(items));
+  else localStorage.removeItem(DEFERRED_KEY);
+  if (typeof window !== 'undefined' && window.dispatchEvent) {
+    window.dispatchEvent(new CustomEvent('reminder-overflow', { detail: items.length }));
+  }
+}
+
+interface ReconcileResult { count: number; denied: boolean; at: number[]; deferred: boolean }
+function reconcile(owner: string, ids: number[], requests: Request[] = [], now = Date.now()): Promise<ReconcileResult> {
   return serialized(async () => {
-    const none = (denied = false): ReconcileResult => ({ count: 0, denied, at: [] });
+    const none = (denied = false): ReconcileResult => ({ count: 0, denied, at: [], deferred: false });
     const driver = await getNotifDriver();
     if (!driver) return none();
+    if (requests.length && (await driver.checkPermissions()).display !== 'granted'
+      && (await driver.requestPermissions()).display !== 'granted') return none(true);
+
     const pending = (await driver.getPending?.())?.notifications ?? [];
     const other = pending.filter(p => p.extra?.owner ? p.extra.owner !== owner : !ids.includes(p.id));
     const remove = new Set(ids.filter(id => !other.some(p => p.id === id)));
     for (const p of pending) if (p.extra?.owner === owner) remove.add(p.id);
+
+    // Keep unknown/legacy alerts in place if we cannot reconstruct them safely.
+    const movable: Request[] = [];
+    for (const p of other) {
+      const at = new Date(p.schedule?.at ?? NaN);
+      if (p.extra?.owner && p.title !== undefined && p.body !== undefined && +at > now) {
+        movable.push({ id: p.id, title: p.title, body: p.body, extra: { owner: p.extra.owner }, schedule: { at, allowWhileIdle: true } });
+      }
+    }
+    const waiting = readDeferred().filter(r => +r.schedule.at > now && r.extra?.owner !== owner
+      && !other.some(p => p.id === r.id && p.extra?.owner === r.extra?.owner));
     const used = new Set(other.map(p => p.id));
-    for (const req of requests) {
+    for (const req of requests) req.extra = { owner };
+    const candidates = [...waiting, ...requests];
+    for (const req of candidates) {
       while (used.has(req.id)) req.id = req.id === 2147483647 ? 1 : req.id + 1;
       used.add(req.id);
-      req.extra = { owner };
     }
-    let denied = false;
-    if (requests.length && (await driver.checkPermissions()).display !== 'granted'
-      && (await driver.requestPermissions()).display !== 'granted') { requests = []; denied = true; }
 
-    // Preserve requests without a readable trigger. Rank all other app alerts by local fire time.
-    const ranked = [...other, ...requests].sort((a, b) =>
-      (+new Date(a.schedule?.at ?? 0) || 0) - (+new Date(b.schedule?.at ?? 0) || 0));
-    for (const p of ranked.slice(64)) if (other.includes(p)) remove.add(p.id);
+    const slots = Math.max(0, 64 - (other.length - movable.length));
+    const ranked = [...movable, ...candidates].sort((a, b) => +a.schedule.at - +b.schedule.at);
+    const overflow = ranked.slice(slots);
+    for (const r of overflow) if (movable.includes(r)) remove.add(r.id);
+    // Persist displaced alerts before cancellation. Keep promotions queued until the OS confirms them.
+    const promoting = waiting.filter(r => !overflow.includes(r));
+    writeDeferred([...overflow, ...promoting]);
     if (remove.size) await driver.cancel({ notifications: [...remove].map(id => ({ id })) });
-    const keep = new Set(ranked.slice(0, 64));
-    const notifications = requests.filter(r => keep.has(r));
-    if (!notifications.length) return none(denied);
-    await driver.schedule({ notifications });
-    let ok = notifications;
-    if (driver.getPending) {
-      const after = await driver.getPending();
-      ok = notifications.filter(n => after.notifications.some(p => p.id === n.id));
-    }
-    return { count: ok.length, denied: false, at: ok.map(n => +new Date(n.schedule.at)).sort((a, b) => a - b) };
+    const notifications = candidates.filter(r => !overflow.includes(r));
+    if (notifications.length) await driver.schedule({ notifications });
+    const after = notifications.length && driver.getPending ? (await driver.getPending()).notifications : notifications;
+    const confirmed = (r: Request) => after.some(p => p.id === r.id);
+    if (promoting.length) writeDeferred([...overflow, ...promoting.filter(r => !confirmed(r))]);
+    const ok = requests.filter(r => !overflow.includes(r) && confirmed(r));
+    return { count: ok.length, denied: false, at: ok.map(n => +n.schedule.at).sort((a, b) => a - b),
+      deferred: requests.some(r => overflow.includes(r)) };
   });
 }
 
+export function hasDeferredReminders(owner?: string) {
+  try { return isNative() && readDeferred().some(r => !owner || r.extra?.owner === owner); }
+  catch { return false; }
+}
+
+export function backfillReminders() { return reconcile('', []); }
+
 export function cancelAllReminders() {
   return serialized(async () => {
+    if (!customNotifDriver && !isNative()) return;
+    writeDeferred([]);
     const driver = await getNotifDriver();
     if (!driver) return;
     if (!driver.getPending) throw new Error('Cannot enumerate reminders');
@@ -179,7 +220,7 @@ export async function scheduleDeadlineReminders(card: ActionCard, title: string,
   return (await scheduleDeadlineReminderResult(card, title, body, bodyToday, daysBefore, now)).count;
 }
 
-export type DeadlineReminderStatus = 'set' | 'denied' | 'past' | 'unavailable' | 'failed';
+export type DeadlineReminderStatus = 'set' | 'deferred' | 'denied' | 'past' | 'unavailable' | 'failed';
 export interface DeadlineReminderResult { status: DeadlineReminderStatus; count: number; at: number[] }
 
 /** When every chosen "days before" slot (and 9:00 on the deadline day) has already passed but the deadline day is
@@ -209,8 +250,9 @@ export async function scheduleDeadlineReminderResult(card: ActionCard, title: st
   const [y, m, d] = iso.split('-').map(Number);
   const past = !list.length && new Date(y, m - 1, d, 23, 59, 59).getTime() <= now;
   try {
-    const r = await reconcile('deadline:' + card.id, deadlineIds(card.id), list);
+    const r = await reconcile('deadline:' + card.id, deadlineIds(card.id), list, now);
     if (r.count) return { status: 'set', count: r.count, at: r.at };
+    if (r.deferred) return { status: 'deferred', count: 0, at: [] };
     if (r.denied) return { status: 'denied', count: 0, at: [] };
     if (past) return { status: 'past', count: 0, at: [] };
     // Nothing scheduled: on the web there is no notification driver at all.
@@ -222,7 +264,7 @@ export async function scheduleDeadlineReminderResult(card: ActionCard, title: st
 
 export function scheduleFollowUpReminder(id: string, iso: string, title: string, body: string, now = Date.now()) {
   const key = 'followup:' + id, ids = notifIdsForKey(key, 2);
-  return reconcile(key, ids, stages(iso, [0], ids, title, () => body, now)).then(r => r.count);
+  return reconcile(key, ids, stages(iso, [0], ids, title, () => body, now), now).then(r => r.count);
 }
 
 export function scheduleRenewalReminders(id: string, iso: string, days: readonly number[], title: string, body: (n: number) => string, now = Date.now()) {
@@ -232,7 +274,7 @@ export function scheduleRenewalReminders(id: string, iso: string, days: readonly
     list = stages(iso, [1], ids, title, body, now);
     if (!list.length) list = stages(iso, [0], ids, title, body, now);
   }
-  return reconcile(key, ids, list).then(r => r.count);
+  return reconcile(key, ids, list, now).then(r => r.count);
 }
 
 // ---- Optional native Face ID / Touch ID bridge hook (iOS LocalAuthentication plugin) ----
@@ -264,16 +306,62 @@ export async function tryBiometricUnlock(reason: string): Promise<boolean> {
   }
 }
 
-export async function nativeShareText(title: string, text: string): Promise<'shared' | 'failed'> {
-  try { const { Share } = await import('@capacitor/share'); await Share.share({ title, text, dialogTitle: title }); return 'shared'; } catch { return 'failed'; }
+export function shareCancelled(error: unknown) {
+  return error instanceof Error && error.name === 'AbortError'
+    || /^share cancel(?:l)?ed[.!]?$/i.test(String((error as Error)?.message ?? error));
 }
 
-/** Save the PDF in the app's cache folder and open the iOS share sheet (Save to Files, Mail, Print...). */
-export async function nativeSharePdf(blob: Blob, name: string): Promise<'shared' | 'cancelled'> {
-  const [{ Filesystem, Directory }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
-  const data = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(r.error); r.readAsDataURL(blob); });
-  const res = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache });
-  try { await Share.share({ title: 'LetterScan', files: [res.uri] }); return 'shared'; } catch { return 'cancelled'; }
+export async function nativeShareText(title: string, text: string): Promise<'shared' | 'cancelled' | 'failed'> {
+  try { const { Share } = await import('@capacitor/share'); await Share.share({ title, text, dialogTitle: title }); return 'shared'; }
+  catch (error) { return shareCancelled(error) ? 'cancelled' : 'failed'; }
+}
+
+export async function nativeShareFile(blob: Blob, name: string): Promise<'shared' | 'cancelled'> {
+  const [{ Filesystem, Directory, Encoding }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
+  const target = { path: name, directory: Directory.Cache };
+  const json = blob.type.startsWith('application/json');
+  const data = json ? await blob.text() : await new Promise<string>((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1]);
+    r.onerror = () => bad(r.error);
+    r.readAsDataURL(blob);
+  });
+  const res = await Filesystem.writeFile({ ...target, data, encoding: json ? Encoding.UTF8 : undefined });
+  try {
+    await Share.share({ title: 'LetterScan', files: [res.uri] });
+    return 'shared';
+  } catch (error) {
+    if (shareCancelled(error)) return 'cancelled';
+    throw error;
+  } finally {
+    await Filesystem.deleteFile(target);
+  }
+}
+
+// Sweep interrupted and older exports and iOS-owned Open-in copies. Never delete an external source URL.
+let importRevision = 0;
+export async function clearDocumentCopies() {
+  importRevision++;
+  const results = await Promise.allSettled([
+    'caches' in window && caches.delete('share-target'),
+    isNative() && clearNativeCopies(),
+  ]);
+  if (results.some(r => r.status === 'rejected')) throw new Error('Could not remove temporary files');
+}
+
+async function clearNativeCopies() {
+  const { Filesystem, Directory } = await import('@capacitor/filesystem');
+  const sweep = async (directory: Directory, path = ''): Promise<void> => {
+    const { files } = await Filesystem.readdir({ directory, path });
+    await Promise.all(files.map(async file => {
+      if (!path && file.type === 'directory' && /^(?:.*-)?Inbox$/i.test(file.name)) {
+        await sweep(directory, file.name);
+      } else if (file.type === 'file' && (path || (directory !== Directory.Documents && /^letterscan-.*\.(pdf|json)$/i.test(file.name)))) {
+        await Filesystem.deleteFile({ directory, path: path ? path + '/' + file.name : file.name });
+      }
+    }));
+  };
+  await Promise.all([sweep(Directory.Cache), sweep(Directory.Documents), sweep(Directory.Temporary)]);
 }
 
 export async function tapFeedback() {
@@ -305,27 +393,47 @@ export async function addToCalendarNative(title: string, iso: string, notes: str
   } catch { return 'failed'; }
 }
 
-/** iOS "Open in LetterScan" / share from Files or Mail (CFBundleDocumentTypes in Info.plist): the system passes a
- *  file:// URL (copied into the app's Inbox). Read it and hand it to the normal pipeline. NOT VERIFIED on a device. */
+// Only suppress the duplicate from the other launch source, never ordinary repeated opens.
+export function launchFileGuard() {
+  const events = new Set<string>();
+  let launchUrl: string | undefined;
+  let until = Infinity;
+  return (url: string | undefined, source: 'launch' | 'event', now = Date.now()) => {
+    if (source === 'launch') {
+      until = now + 2000;
+      const duplicate = !!url && events.has(url);
+      launchUrl = duplicate ? undefined : url;
+      events.clear();
+      return !duplicate;
+    }
+    if (until === Infinity && url) events.add(url);
+    if (url && url === launchUrl && now <= until) { launchUrl = undefined; return false; }
+    return true;
+  };
+}
+
+/** Open-in supplies a file URL, usually an app-owned copy in Documents/Inbox. */
 let launchChecked = false;
 export async function listenOpenFile(onFile: (f: File) => void) {
   if (!isNative()) return;
   const [{ App }, { Filesystem }] = await Promise.all([import('@capacitor/app'), import('@capacitor/filesystem')]);
+  const accept = launchChecked ? undefined : launchFileGuard();
   const open = async (url: string | undefined) => {
+    const revision = importRevision;
     if (!url || !/^file:/i.test(url)) return;
     try {
       const res = await Filesystem.readFile({ path: url });
       const name = decodeURIComponent(url.split('/').pop() || 'document');
       const type = /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : /\.(heic|heif)$/i.test(name) ? 'image/heic' : 'image/jpeg';
       const blob = typeof res.data === 'string' ? new Blob([Uint8Array.from(atob(res.data.replace(/\s/g, '')), (c) => c.charCodeAt(0))], { type }) : res.data;
-      onFile(new File([blob], name, { type }));
-    } catch (e) { console.warn('[open-in] could not read', url, e); }
+      if (revision === importRevision) onFile(new File([blob], name, { type }));
+    } catch { console.warn('[open-in] could not read file'); }
   };
-  const listener = await App.addListener('appUrlOpen', (e) => { open(e.url); });
+  const listener = await App.addListener('appUrlOpen', (e) => { if (!accept || accept(e.url, 'event')) void open(e.url); });
   if (!launchChecked) {
     launchChecked = true;
     const launch = await App.getLaunchUrl().catch(() => undefined);
-    open(launch?.url);
+    if (accept?.(launch?.url, 'launch')) void open(launch?.url);
   }
   return listener;
 }

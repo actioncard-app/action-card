@@ -22,27 +22,35 @@ export async function pdfToPages(file: Blob, onPage?: (i: number, n: number) => 
   const workerUrl = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
   pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: true, isImageDecoderSupported: false, isOffscreenCanvasSupported: false });
-  const doc = await task.promise;
-  const total = doc.numPages;
-  const n = Math.min(total, MAX_PDF_PAGES);
-  const pages: PdfPage[] = [];
-  for (let i = 1; i <= n; i++) {
-    onPage?.(i, n);
-    const page = await doc.getPage(i);
-    const base = page.getViewport({ scale: 1 });
-    // ~2000 px on the long side: enough for OCR, small enough for phones
-    const scale = Math.min(3, 2000 / Math.max(base.width, base.height));
-    const vp = page.getViewport({ scale });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-    await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
-    let text: string | null = null;
-    try { const tc = await page.getTextContent(); const t = textFromItems(tc.items as { str?: string; hasEOL?: boolean }[]); text = usableText(t) ? t : null; } catch { text = null; }
-    pages.push({ image: await canvasToBlob(canvas, 'image/jpeg', 0.85), text, width: canvas.width, height: canvas.height });
-    page.cleanup();
+  try {
+    const doc = await task.promise;
+    const total = doc.numPages;
+    const n = Math.min(total, MAX_PDF_PAGES);
+    const pages: PdfPage[] = [];
+    for (let i = 1; i <= n; i++) {
+      onPage?.(i, n);
+      const page = await doc.getPage(i);
+      let canvas: HTMLCanvasElement | undefined;
+      try {
+        const base = page.getViewport({ scale: 1 });
+        // ~2000 px on the long side: enough for OCR, small enough for phones
+        const scale = Math.min(3, 2000 / Math.max(base.width, base.height));
+        const vp = page.getViewport({ scale });
+        canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+        const ctx = canvas.getContext('2d')!;
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvas, canvasContext: ctx, viewport: vp }).promise;
+        let text: string | null = null;
+        try { const tc = await page.getTextContent(); const t = textFromItems(tc.items as { str?: string; hasEOL?: boolean }[]); text = usableText(t) ? t : null; } catch { text = null; }
+        pages.push({ image: await canvasToBlob(canvas, 'image/jpeg', 0.85), text, width: canvas.width, height: canvas.height });
+      } finally {
+        if (canvas) canvas.width = canvas.height = 0;
+        page.cleanup();
+      }
+    }
+    return { pages, total };
+  } finally {
+    await task.destroy();
   }
-  await task.destroy();
-  return { pages, total };
 }

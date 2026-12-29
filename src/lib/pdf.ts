@@ -127,7 +127,7 @@ export async function exportPdf(card: ActionCard, thumbnail?: string, ul: Lang =
   const doc = cardToPdf(card, thumbnail, ul, photos);
   const name = `letterscan-${new Date(card.createdAt).toISOString().slice(0, 10)}-${card.id.slice(-4)}.pdf`;
   const blob = doc.output('blob');
-  if (isNative()) return (await import('./native')).nativeSharePdf(blob, name);
+  if (isNative()) return (await import('./native')).nativeShareFile(blob, name);
   const file = new File([blob], name, { type: 'application/pdf' });
   // iOS / Android: share sheet lets the user save to Files or send it. Fallback: download.
   if (navigator.canShare?.({ files: [file] })) {

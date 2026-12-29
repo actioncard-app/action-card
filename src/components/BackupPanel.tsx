@@ -1,6 +1,6 @@
 import { loadRenewals, saveRenewals, allowedStages, type RenewalItem } from '../lib/renewals';
 import { coreLimited } from '../lib/limits';
-import { isNative, scheduleDeadlineReminders, scheduleFollowUpReminder, scheduleRenewalReminders } from '../lib/native';
+import { isNative, hasDeferredReminders, scheduleDeadlineReminders, scheduleFollowUpReminder, scheduleRenewalReminders } from '../lib/native';
 import { isCardDone } from '../lib/saved';
 import { tv11 } from '../lib/v11-copy';
 import { formatDate, formatDateShort } from '../lib/templates';
@@ -11,7 +11,7 @@ import { loadSettings, type Settings } from '../lib/settings';
 import type { SavedCard } from '../lib/types';
 import { cardLang } from '../lib/types';
 import { listCards, addRestoredCards } from '../lib/db';
-import { BackupParseError, exportBackup, mergeSettings, newCards, newRenewals, parseBackup, type BackupFile } from '../lib/backup';
+import { BackupParseError, exportMessage, exportBackup, mergeSettings, newCards, newRenewals, parseBackup, type BackupFile } from '../lib/backup';
 import { Paywall, usePro } from './ProPanel';
 import { PRO_ENABLED } from '../lib/pro';
 import { IconDownload, IconStar } from './Icons';
@@ -32,10 +32,11 @@ function BundleButtonInner({ cards, selected }: { cards: SavedCard[]; selected?:
   try { renewals = selected ? [] : loadRenewals(); } catch { renewals = null; }
   const go = async () => {
     if (!owned) { setOpen(true); return; }
+    setMsg(null);
     const { exportBundlePdf } = await import('../lib/pdf');
     if (!renewals) return setMsg('Cannot read renewals.');
-    await exportBundlePdf(list, cardLang(ul), renewals);
-    setMsg(t('bundle_done', { n: list.length }));
+    const result = await exportBundlePdf(list, cardLang(ul), renewals);
+    setMsg(exportMessage(result, t('bundle_done', { n: list.length })));
   };
   return (
     <>
@@ -61,9 +62,10 @@ function BackupButtonInner() {
   const [msg, setMsg] = useState<string | null>(null);
   const go = async () => {
     if (!owned) { setOpen(true); return; }
+    setMsg(null);
     const cards = await listCards();
-    await exportBackup(cards, loadSettings());
-    setMsg(t('backup_done', { n: cards.length }));
+    const result = await exportBackup(cards, loadSettings());
+    setMsg(exportMessage(result, t('backup_done', { n: cards.length })));
   };
   return (
     <>
@@ -139,7 +141,7 @@ export function RestoreBox({ settings, onChange, onRestored }: { settings: Setti
       const counts = await Promise.all(alerts.map(a => a.catch(() => 0)));
       const summary = cards.length || added.length ? t('restore_done', { n: cards.length }) : t('restore_nothing_new');
       setMsg({ text: [summary, tv11(ul, 'renewals_title') + ' + ' + added.length,
-        counts.includes(0) ? (isNative() ? t('rem_none') : tv11(ul, 'web_reminder')) : ''].join(' ') });
+        counts.includes(0) && !hasDeferredReminders() ? (isNative() ? t('rem_none') : tv11(ul, 'web_reminder')) : ''].join(' ') });
       setFile(null); setFresh([]); onRestored?.();
     } catch { setMsg({ text: 'Restore incomplete. Check device storage and retry.', err: true }); }
     finally { setBusy(false); }

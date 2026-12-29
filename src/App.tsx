@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useEffect, useRef, useState } from 'react';
 import { AI_ENABLED, aiAvailable } from './lib/ai-flag';
 import type { ActionCard, ReadLang, SavedCard } from './lib/types';
 import { ruleLang, withReadLanguage } from './lib/readlang';
@@ -10,7 +10,7 @@ import type { OcrProgress } from './lib/ocr';
 // OCR code (tesseract.js client + image pipeline) is its own chunk, warmed right after first paint.
 const loadOcr = () => import('./lib/ocr');
 import { extractRules } from './lib/extract';
-import { cancelAllReminders, reconcileCardReminders, isNative } from './lib/native';
+import { cancelAllReminders, clearDocumentCopies, backfillReminders, reconcileCardReminders, isNative } from './lib/native';
 import { stopSpeaking } from './lib/speech';
 import { loadBitmap, drawScaled, canvasToBlob, normalizeImage } from './lib/image';
 import { processErrorText, isOcrLoadError } from './lib/scan-errors';
@@ -59,12 +59,14 @@ export default function App() {
   const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: () => void; reject: (reason: unknown) => void } | null>(null);
   const [lockCfg, setLockCfg] = useState<AppLockConfig>(() => loadAppLock());
   const [locked, setLocked] = useState<boolean>(lockCfg.enabled);
-  const lockedRef = useRef(locked);
-  lockedRef.current = locked;
+  const [incoming, setIncoming] = useState<File[]>([]);
+  const [foreground, setForeground] = useState(typeof document === 'undefined' || !document.hidden);
+  const [deferred, setDeferred] = useState(0);
   const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     const visibility = (active: boolean) => {
+      setForeground(active);
       if (!active) {
         hiddenAtRef.current ??= Date.now();
       } else {
@@ -91,30 +93,55 @@ export default function App() {
 
   useEffect(() => { const t = setTimeout(() => loadOcr().catch(() => {}), 300); return () => clearTimeout(t); }, []);
 
-  // a file shared to the installed PWA (Android share sheet) or opened with the iOS app ("Open in LetterScan")
+  // Keep one listener through lock transitions. Dispatch from the latest render after unlock.
   useEffect(() => {
-    if (locked) return;
     let active = true;
+    const revision = dataRevision.current;
+    const enqueue = (file: File) => { if (active) setIncoming(files => [...files, file]); };
     if (new URLSearchParams(location.search).has('shared') && 'caches' in window) {
-      caches.open('share-target').then(async (c) => {
-        const r = await c.match('shared-file');
-        if (!r || !active) return;
-        const b = await r.blob();
-        if (!active || lockedRef.current) return;
-        await c.delete('shared-file');
-        handleFile(new File([b], decodeURIComponent(r.headers.get('x-name') ?? 'shared'), { type: b.type }));
-      }).catch(() => {}).finally(() => history.replaceState(null, '', location.pathname));
+      caches.open('share-target').then(async cache => {
+        const response = await cache.match('shared-file');
+        if (!response || !active) return;
+        const blob = await response.blob();
+        if (!active || revision !== dataRevision.current) return;
+        enqueue(new File([blob], decodeURIComponent(response.headers.get('x-name') ?? 'shared'), { type: blob.type }));
+        await cache.delete('shared-file');
+        history.replaceState(null, '', location.pathname);
+      }).catch(() => {});
     }
     const listener = isNative() && import('./lib/native').then(({ listenOpenFile }) =>
-      listenOpenFile(f => { if (active && !lockedRef.current) { setTab('scan'); handleFile(f); } }));
+      active ? listenOpenFile(enqueue) : undefined);
     return () => { active = false; if (listener) void listener.then(handle => handle?.remove()); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locked]);
+  }, []);
 
-  // keep the card across reloads (app update, iOS discarding the tab); only for this tab
-  useEffect(() => { rememberCurrent(current); }, [current]);
-  // app updates reload only when no OCR is running
-  useEffect(() => { setBusyCheck(() => progress !== null); if (progress === null) idleNow(); }, [progress]);
+  useEffect(() => {
+    if (locked || !foreground || progress || !incoming.length || hiddenAtRef.current !== null) return;
+    setIncoming(files => files.slice(1));
+    setTab('scan');
+    void handleFile(incoming[0]);
+  }, [incoming, locked, foreground, progress]);
+
+  useEffect(() => {
+    if (!isNative()) return;
+    const changed = (event: Event) => setDeferred((event as CustomEvent<number>).detail);
+    window.addEventListener('reminder-overflow', changed);
+    if (foreground && !locked) void backfillReminders().catch(() => setError('Could not refresh reminders.'));
+    return () => window.removeEventListener('reminder-overflow', changed);
+  }, [foreground, locked]);
+
+  // A pending update can reload only after the latest scan and all its photos are recoverable.
+  useLayoutEffect(() => {
+    let active = true;
+    setBusyCheck(() => true);
+    if (!progress && !incoming.length) {
+      void rememberCurrent(current).then(ready => {
+        if (!active || !ready) return;
+        setBusyCheck(() => false);
+        idleNow();
+      });
+    }
+    return () => { active = false; };
+  }, [current, progress, incoming]);
 
   const updateSettings = (s: Settings) => { setSettings(s); saveSettings(s); };
   const ul = settings.userLanguage;
@@ -130,8 +157,9 @@ export default function App() {
     try {
       const { checkPhoto } = await import('./lib/photocheck');
       const bmp = await loadBitmap(file);
-      const small = drawScaled(bmp, 600);
-      if ('close' in bmp) bmp.close();
+      let small: HTMLCanvasElement;
+      try { small = drawScaled(bmp, 600); }
+      finally { if ('close' in bmp) bmp.close(); }
       const d = small.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, small.width, small.height);
       const r = checkPhoto(d.data, small.width, small.height);
       console.info('[photo-check]', JSON.stringify(r));
@@ -192,7 +220,6 @@ export default function App() {
     try {
       await work(url);
     } catch (e) {
-      console.error(e);
       setError(processErrorText(e, t));
     } finally {
       setProgress(null);
@@ -206,7 +233,6 @@ export default function App() {
     if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; } // before anything: the open card stays
     const limited = coreLimited(proOwned);
     const revision = dataRevision.current;
-    setCurrent(null);
     setError(null);
     setProgress({ stage: 'Opening PDF', progress: 0 });
     try {
@@ -249,7 +275,6 @@ export default function App() {
       setCurrent({ card, thumbnail: thumb, photo: photos[0], morePhotos: photos.length > 1 ? photos.slice(1) : undefined, saved: false });
       if (!sample && limited && shouldCountScan(card.ocrText)) countScan();
     } catch (e) {
-      console.error(e);
       const msg = (e as Error)?.message ?? String(e);
       setError(isOcrLoadError(e) ? t('err_ocr_load', { msg }) : t('err_pdf', { msg }));
     } finally {
@@ -267,7 +292,6 @@ export default function App() {
     if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; } // blocked before OCR; the open card stays
     const limited = coreLimited(proOwned);
     const revision = dataRevision.current;
-    setCurrent(null);
     return run(file, 1, async () => {
       file = await normalizeImage(file); // HEIC, huge or untyped photos -> JPEG once, here
       if (!(await photoLooksOk(file))) return;
@@ -312,12 +336,16 @@ export default function App() {
   const writes = useRef(Promise.resolve());
   function persist(c: Current, replace?: SavedCard) {
     const task = writes.current.then(async () => {
-      const before = (await getCard(c.card.id))?.card;
+      const previous = await getCard(c.card.id);
+      const before = previous?.card;
+      if (previous?.photo && !c.photo) {
+        c = { ...c, photo: previous.photo, morePhotos: [...(previous.morePhotos ?? []), ...(c.morePhotos ?? [])] };
+      }
       const card = { ...c.card };
       if (isCardDone(card) || card.deadlineReminder?.iso !== card.deadline.value) delete card.deadlineReminder;
       const record = toRecord({ ...c, card });
       if (replace) await replaceCard(replace.id, record);
-      else await saveCard(record);
+      else await saveCard(record, !!(c.saved || c.existing));
       setCurrent(prev => prev?.card.id === card.id ? { ...c, card, saved: true, existing: true } : prev);
       try {
         await reconcileCardReminders(before, c.card, replace?.id);
@@ -330,7 +358,10 @@ export default function App() {
   async function clearData() {
     await writes.current;
     // Never let a notification-plugin error block deleting the user's saved cards/photos or resetting a forgotten PIN.
-    try { await cancelAllReminders(); } catch (e) { console.warn('[clearData] could not cancel reminders', e); }
+    const warnings: string[] = [];
+    try { await cancelAllReminders(); } catch { warnings.push('Could not cancel all reminders. Notifications may still appear.'); }
+    try { await clearDocumentCopies(); } catch { warnings.push('Some temporary document copies could not be deleted.'); }
+    setIncoming([]);
     clearRenewals();
     await clearAll();
     dataRevision.current++;
@@ -340,6 +371,7 @@ export default function App() {
     setError(null);
     saveAsk?.resolve();
     setSaveAsk(null);
+    return warnings.join(' ');
   }
 
   async function save(c: Current) {
@@ -370,7 +402,10 @@ export default function App() {
   }, []);
   const closeCard = () => { if (history.state?.lsCard) history.back(); else closeCardNow(); };
 
-  if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={() => resetForgottenPin(clearData)} />;
+  if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={() => resetForgottenPin(async () => {
+    const warning = await clearData();
+    if (warning) alert(warning);
+  })} />;
 
   return (
     <UiLang.Provider value={ul}><ProCtx.Provider value={pro}>
@@ -381,6 +416,7 @@ export default function App() {
         <span className={`net ${online ? 'on sr-only' : 'off'}`} data-testid="net-status"><i className="net-dot" aria-hidden />{online ? t('online') : t('offline')}</span>
       </header>
       <main className="content">
+        {deferred > 0 && <p className="alert info" role="status">The 64-notification limit is full. {deferred} reminders are waiting. Reopen LetterScan as earlier alerts fire to schedule them.</p>}
         {tab === 'scan' && (progress ? (
           <ProcessingView progress={progress} preview={preview} page={pageNo} />
         ) : current ? (
@@ -404,7 +440,10 @@ export default function App() {
           <CaptureScreen settings={settings} onSettings={updateSettings} onFile={handleFile} error={error} onLimit={() => setLimitWall('scans')} />
         ))}
         {!isNative() && tab === 'scan' && !current && !progress && <p className="small muted home-links" data-testid="home-links"><a href={`${import.meta.env.BASE_URL}support.html`} target="_blank" rel="noopener">{t('support')}</a> · <a href={`${import.meta.env.BASE_URL}privacy.html`} target="_blank" rel="noopener">{t('privacy_policy')}</a></p>}
-        {tab === 'history' && <HistoryScreen onOpen={openSaved} userLanguage={settings.userLanguage} />}
+        {tab === 'history' && <HistoryScreen onOpen={openSaved} onDeleted={id => {
+          setCurrent(prev => prev?.card.id === id ? null : prev);
+          if (current?.card.id === id) setCameFrom('scan');
+        }} userLanguage={settings.userLanguage} />}
         {tab === 'settings' && <SettingsScreen lockCfg={lockCfg} onLockChange={setLockCfg} onLockNow={() => setLocked(true)} onClear={clearData} settings={settings} onChange={updateSettings} onShowIntro={() => { setIntroSeen(false); setCurrent(null); setTab('scan'); }} />}
       </main>
       <nav className="tabs" aria-label={t('nav_main')}>

@@ -3,7 +3,12 @@
 // survives the reload. Until then the old version keeps running.
 let pending = false;
 let isBusy: () => boolean = () => false;
-const tryReload = () => { if (pending && !isBusy()) { pending = false; try { sessionStorage.setItem(UPDATE_RELOAD, '1'); } catch { /* */ } window.location.reload(); } };
+const tryReload = () => {
+  if (!pending || isBusy()) return;
+  try { sessionStorage.setItem(UPDATE_RELOAD, '1'); } catch { return; }
+  pending = false;
+  window.location.reload();
+};
 /** Set just before an app-update reload, so only that reload reopens the card that was open. */
 export const UPDATE_RELOAD = 'letterscan-update-reload';
 

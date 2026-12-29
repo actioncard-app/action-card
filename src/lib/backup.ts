@@ -5,7 +5,7 @@ import { loadRenewals, validRenewal, validDate, type RenewalItem } from './renew
 import { CARD_STATUSES, REPLY_GOALS, DOC_TYPES, LANGS, UI_LANGS } from './types';
 import type { SavedCard } from './types';
 import type { Settings } from './settings';
-import { isNative } from './native';
+import { isNative, nativeShareFile } from './native';
 
 export const BACKUP_KIND = 'letterscan-backup';
 export const BACKUP_VERSION = 1;
@@ -133,16 +133,7 @@ export const backupName = (now = new Date()) => {
 
 /** Hand a file to the user: iOS app = write to the cache folder + share sheet (Save to Files / iCloud Drive); web = download. */
 export async function deliverFile(blob: Blob, name: string): Promise<'shared' | 'cancelled' | 'downloaded'> {
-  if (isNative()) {
-    const [{ Filesystem, Directory, Encoding }, { Share }] = await Promise.all([import('@capacitor/filesystem'), import('@capacitor/share')]);
-    let res;
-    if (blob.type.startsWith('application/json')) res = await Filesystem.writeFile({ path: name, data: await blob.text(), directory: Directory.Cache, encoding: Encoding.UTF8 });
-    else {
-      const data = await new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => bad(r.error); r.readAsDataURL(blob); });
-      res = await Filesystem.writeFile({ path: name, data, directory: Directory.Cache });
-    }
-    try { await Share.share({ title: 'LetterScan', files: [res.uri] }); return 'shared'; } catch { return 'cancelled'; }
-  }
+  if (isNative()) return nativeShareFile(blob, name);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
@@ -153,4 +144,8 @@ export async function deliverFile(blob: Blob, name: string): Promise<'shared' | 
 export async function exportBackup(cards: SavedCard[], settings: Settings) {
   const file = await buildBackup(cards, settings);
   return deliverFile(new Blob([JSON.stringify(file)], { type: 'application/json' }), backupName());
+}
+
+export function exportMessage(result: Awaited<ReturnType<typeof deliverFile>>, success: string) {
+  return result === 'cancelled' ? 'Export cancelled.' : success;
 }

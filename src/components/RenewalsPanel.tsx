@@ -20,7 +20,7 @@ import { deliverFile } from '../lib/backup';
 import { daysUntil } from '../lib/extract';
 import { formatDateShort } from '../lib/templates';
 import { canAddRenewal, coreLimited } from '../lib/limits';
-import { isNative, cancelRenewalReminders, scheduleRenewalReminders, tapFeedback } from '../lib/native';
+import { isNative, hasDeferredReminders, cancelRenewalReminders, scheduleRenewalReminders, tapFeedback } from '../lib/native';
 import { renewalCategoryLabel, tv11 } from '../lib/v11-copy';
 import { Paywall, ProCtx } from './ProPanel';
 import { countdown } from './CardView';
@@ -157,7 +157,7 @@ export default function RenewalsPanel({ userLanguage }: { userLanguage: UiLangCo
       } else {
         const count = await scheduleRenewalReminders(item.id, renewalTargetIso(item), stages, item.title,
           () => tv11(userLanguage, 'renewal_actby') + ' ' + formatDateShort(item.actByDate, userLanguage));
-        setMsg(count ? t('rem_set_custom', { n: count }) : (isNative() ? t('rem_none') : tv11(userLanguage, 'web_reminder')) + ' ' + tv11(userLanguage, 'export_ics'));
+        setMsg(count ? t('rem_set_custom', { n: count }) : hasDeferredReminders('renewal:' + item.id) ? null : (isNative() ? t('rem_none') : tv11(userLanguage, 'web_reminder')) + ' ' + tv11(userLanguage, 'export_ics'));
       }
     } catch { setMsg('Saved, but notifications could not be updated.'); }
     tapFeedback();

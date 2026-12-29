@@ -13,6 +13,6 @@ self.addEventListener('fetch', (event) => {
         await cache.put('shared-file', new Response(file, { headers: { 'content-type': file.type || 'application/octet-stream', 'x-name': encodeURIComponent(file.name || 'shared') } }));
       }
     } catch (e) { /* nothing shared: just open the app */ }
-    return Response.redirect(url.pathname.replace(/share-target$/, '') + '?shared=1', 303);
+    return Response.redirect(new URL('./?shared=1', url).href, 303);
   })());
 });

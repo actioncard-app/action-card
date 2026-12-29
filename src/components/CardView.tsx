@@ -19,7 +19,7 @@ import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
 import { Paywall, ProTeaser, usePro } from './ProPanel';
 import { coreLimited, shouldCountScan } from '../lib/limits';
-import { addToCalendarNative, copyText, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminderResult, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
+import { addToCalendarNative, copyText, hasDeferredReminders, isNative, nativePhoto, nativeShareText, scheduleDeadlineReminderResult, scheduleFollowUpReminder, tapFeedback } from '../lib/native';
 import { canReadReply, cardStatus, isCardDone, parseManualAmount } from '../lib/saved';
 import { cameraErrorText } from '../lib/scan-errors';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
@@ -82,14 +82,13 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     [photo, morePhotos],
   );
   useEffect(() => () => { photoUrls.forEach((u) => URL.revokeObjectURL(u)); }, [photoUrls]);
-  // data URLs of every page for the PDF, prepared in advance so the PDF tap keeps its user gesture on iOS
-  const [pdfPhotos, setPdfPhotos] = useState<string[]>([]);
-  useEffect(() => {
-    let live = true;
-    Promise.all([photo, ...(morePhotos ?? [])].filter((b): b is Blob => !!b).map((b) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); })))
-      .then((u) => { if (live) setPdfPhotos(u); }).catch(() => {});
-    return () => { live = false; };
-  }, [photo, morePhotos]);
+  const preparePdfPhotos = () => Promise.all([photo, ...(morePhotos ?? [])].filter((b): b is Blob => !!b)
+    .map(b => new Promise<string>((ok, bad) => {
+      const reader = new FileReader();
+      reader.onload = () => ok(String(reader.result));
+      reader.onerror = () => bad(reader.error);
+      reader.readAsDataURL(b);
+    })));
   const nPages = pagesOf(card).length;
   const pg = (snippet: string | null | undefined) => pageOf(card, snippet);
   const type: DocType = card.docType.value ?? 'unknown';
@@ -134,13 +133,12 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
       // Save a changed deadline before replacing any existing notification.
       if (current.existing && !saved && !await workflow(card)) { showRemind(tv11(ul, 'rem_failed')); return; }
       const days = [...pro.reminderDays];
-      // Safety net: never leave the tap without an answer, even if a native call stalls.
-      const timeout = new Promise<null>((ok) => setTimeout(() => ok(null), 20000));
-      const res = await Promise.race([scheduleDeadlineReminderResult(card, DOC_TYPE_LABEL[type][L],
-        t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days), timeout]);
-      if (!res || res.status === 'failed') return showRemind(tv11(ul, 'rem_failed'));
-      if (res.status === 'set') {
+      const res = await scheduleDeadlineReminderResult(card, DOC_TYPE_LABEL[type][L],
+        t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days);
+      if (res.status === 'failed') return showRemind(tv11(ul, 'rem_failed'));
+      if (res.status === 'set' || res.status === 'deferred') {
         await workflow({ ...card, deadlineReminder: { iso, days } });
+        if (res.status === 'deferred') return showRemind('Reminder queued until a notification slot is available.');
         const when = new Date(res.at[0]).toLocaleString(ul, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         return showRemind(tv11(ul, 'rem_set_for', { n: res.count, when }));
       }
@@ -156,7 +154,16 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     if (!iso) return;
     const date = tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) });
     const n = await scheduleFollowUpReminder(card.id, iso, card.title || DOC_TYPE_LABEL[type][L], date).catch(() => 0);
+    if (!n && hasDeferredReminders('followup:' + card.id)) return setRemind(date);
     setRemind(date + ' · ' + (n ? t('rem_set_custom', { n }) : isNative() ? t('rem_none') : tv11(ul, 'web_reminder')));
+  };
+  const shareLetter = async () => {
+    setSaveError(null);
+    const share = isNative() ? nativeShareText : shareText;
+    const title = DOC_TYPE_LABEL[type][L];
+    const result = await share(title, summaryText(card, title, i => formatDate(i, L), (a, c) => formatMoney(a, c, L), t));
+    if (result === 'failed' && isNative()) setSaveError('Could not share this letter.');
+    if (result === 'copied') { setCopied('share'); setTimeout(() => setCopied(null), 1500); }
   };
   const copy = async (k: string, text: string) => {
     if (!await copyText(text)) { setSaveError('Could not copy. Select the reply text to copy it manually.'); return; }
@@ -226,7 +233,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
         <div className="todo-actions">
           {!done && card.deadline.value && <button className="btn small secondary" onClick={remindDeadline} data-testid="remind-btn"><IconCalendar size={18} /> {t('remind_me')}</button>}
           {!done && card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
-          <button className="btn small ghost" onClick={proOnly(async () => { const share = isNative() ? nativeShareText : shareText; const r = await share(DOC_TYPE_LABEL[type][L], summaryText(card, DOC_TYPE_LABEL[type][L], (i) => formatDate(i, L), (a, c) => formatMoney(a, c, L), t)); if (r === 'copied') { setCopied('share'); setTimeout(() => setCopied(null), 1500); } })} data-testid="share-btn"><IconShare size={18} /> {copied === 'share' ? t('copied') : t('share')}{proPill}</button>
+          <button className="btn small ghost" onClick={proOnly(shareLetter)} data-testid="share-btn"><IconShare size={18} /> {copied === 'share' ? t('copied') : t('share')}{proPill}</button>
         </div>
       </section>
       {remind && <div ref={remindStatusRef} className="alert info" role="status" data-testid="remind-status">{remind}</div>}
@@ -452,7 +459,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
 
       <div className="actions action-bar">
         <button className="btn primary" disabled={saved || busy || working} onClick={async () => { setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
-        <button className="btn secondary" disabled={busy} onClick={proOnly(async () => { setBusy(true); setSaveError(null); try { await (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), pdfPhotos); } catch (e) { setSaveError(t('err_pdf', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } })} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
+        <button className="btn secondary" disabled={busy} onClick={proOnly(async () => { setBusy(true); setSaveError(null); try { await (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), await preparePdfPhotos()); } catch (e) { setSaveError(t('err_pdf', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } })} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
         <button className="btn ghost" onClick={onNew} data-testid="new-btn"><IconPlus size={18} /> {t('new_scan')}</button>
       </div>
       {saveError && <div className="alert error" role="alert" data-testid="save-error">{saveError}</div>}

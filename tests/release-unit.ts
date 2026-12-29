@@ -71,7 +71,7 @@ assert.equal(results[0]?.message, 'Audio output unavailable');
 Object.assign(Capacitor, { isNativePlatform: () => false });
 let utterance: SpeechSynthesisUtterance | undefined;
 const web = {
-  getVoices: () => [{ name: 'Test', lang: 'de-DE', voiceURI: 'test' }],
+  getVoices: () => [{ name: 'Test', lang: 'de-DE', voiceURI: 'test', localService: true }],
   cancel: () => {},
   speak: (u: SpeechSynthesisUtterance) => { utterance = u; },
 };
@@ -82,6 +82,87 @@ assert.equal(webResult.result, 'started');
 assert.ok(utterance?.onerror);
 utterance.onerror({ error: 'audio-hardware' } as SpeechSynthesisErrorEvent);
 assert.equal(results[1]?.message, 'audio-hardware');
+
+utterance = undefined;
+web.getVoices = () => [{ name: 'Cloud', lang: 'de-DE', voiceURI: 'cloud', localService: false }];
+assert.equal((await speak('Private letter', 'de-DE')).result, 'no-voice');
+assert.equal(utterance, undefined);
+
+const { deliverFile, exportMessage } = await import('../src/lib/backup');
+const { shareCancelled, launchFileGuard, setNotifDriverForTests, scheduleFollowUpReminder,
+  cancelFollowUpReminder, backfillReminders, cancelAllReminders } = await import('../src/lib/native');
+assert.equal(shareCancelled(new Error('Share canceled')), true);
+assert.equal(shareCancelled(new Error('Error sharing item')), false);
+const removed: string[] = [];
+let shareFailure = 'Share canceled';
+Object.assign(Capacitor, {
+  isNativePlatform: () => true,
+  PluginHeaders: [
+    { name: 'Filesystem', methods: ['writeFile', 'deleteFile', 'readdir'].map(name => ({ name, rtype: 'promise' })) },
+    { name: 'Share', methods: [{ name: 'share', rtype: 'promise' }] },
+  ],
+  nativePromise: async (_plugin: string, method: string, opts: { directory: string; path: string }) => {
+    if (method === 'share') throw new Error(shareFailure);
+    if (method === 'writeFile') return { uri: 'file:///cache/' + opts.path };
+    if (method === 'deleteFile') removed.push(opts.directory + '/' + opts.path);
+    if (method === 'readdir') {
+      if (opts.directory === 'DOCUMENTS' && !opts.path) return { files: [{ name: 'Inbox', type: 'directory' }] };
+      const names = opts.path ? ['private.jpg'] : ['other.dat', 'LetterScan-cards-2026-01-01.pdf'];
+      return { files: names.map(name => ({ name, type: 'file' })) };
+    }
+  },
+});
+const deliverBackup = () => deliverFile(new Blob(['{}'], { type: 'application/json' }), 'LetterScan-backup-test.json');
+assert.equal(exportMessage(await deliverBackup(), 'Backup created'), 'Export cancelled.');
+shareFailure = 'Error sharing item';
+await assert.rejects(deliverBackup(), /Error sharing item/);
+assert.deepEqual(removed, Array(2).fill('CACHE/LetterScan-backup-test.json'));
+const { clearDocumentCopies } = await import('../src/lib/native');
+await clearDocumentCopies();
+assert.deepEqual(removed.slice(2).sort(), [
+  'CACHE/LetterScan-cards-2026-01-01.pdf', 'DOCUMENTS/Inbox/private.jpg', 'TEMPORARY/LetterScan-cards-2026-01-01.pdf',
+]);
+Object.assign(Capacitor, { isNativePlatform: () => false });
+assert.equal(exportMessage('shared', 'Backup created'), 'Backup created');
+assert.match(readFileSync('public/privacy.html', 'utf8'), /iPhone app contacts GitHub.*optional natural voices/);
+
+for (const first of ['event', 'launch'] as const) {
+  const accept = launchFileGuard();
+  const url = 'file:///Documents/Inbox/letter.pdf';
+  assert.ok(accept(url, first, 0));
+  assert.ok(!accept(url, first === 'event' ? 'launch' : 'event', 10));
+  assert.ok(accept(url, 'event', 3000));
+}
+
+type Driver = import('../src/lib/native').NotifDriver;
+type Alert = Parameters<Driver['schedule']>[0]['notifications'][number];
+const pending = new Map<number, Alert>();
+const granted = async () => ({ display: 'granted' });
+const driver: Driver = {
+  checkPermissions: granted, requestPermissions: granted,
+  getPending: async () => ({ notifications: [...pending.values()] }),
+  schedule: async ({ notifications }) => { for (const n of notifications) pending.set(n.id, n); },
+  cancel: async ({ notifications }) => { for (const n of notifications) pending.delete(n.id); },
+};
+setNotifDriverForTests(driver);
+for (let i = 66; i > 0; --i) {
+  await scheduleFollowUpReminder(String(i), String(2100 + i) + '-01-01', String(i), 'Follow up');
+}
+const scheduled = (title: string) => [...pending.values()].some(n => n.title === title);
+assert.equal(pending.size, 64);
+assert.ok(!scheduled('65') && !scheduled('66'));
+await cancelFollowUpReminder('1');
+assert.ok(scheduled('65'));
+assert.equal(pending.size, 64);
+pending.delete([...pending.values()].find(n => n.title === '2')!.id);
+await backfillReminders();
+assert.ok(scheduled('66'));
+assert.equal(pending.size, 64);
+await scheduleFollowUpReminder('later', '2200-01-01', 'Later', 'Follow up');
+await cancelAllReminders();
+await backfillReminders();
+assert.equal(pending.size, 0);
+setNotifDriverForTests(null);
 
 const { extractRules, regenerateActions } = await import('../src/lib/extract');
 const { addPage, extractPages, readPageQr } = await import('../src/lib/pages');
@@ -115,6 +196,15 @@ for (const zero of ['$0', '$0.00']) {
   assert.doesNotMatch(share(bill), /\bpay (?:by|the|\d)|80/iu);
 }
 assert.equal(moneyDirection(scan('Amount due: $80.00\nNo payment is required.')).value, 'unclear');
+
+const { mergeSavedUpdate } = await import('../src/lib/db');
+const original = scan('Saved letter');
+const stale = { id: original.id, createdAt: original.createdAt, card: original, thumbnail: '' };
+assert.throws(() => mergeSavedUpdate(undefined, stale), /deleted/);
+const savedPhotos = { ...stale, photo: new Blob(['first']), morePhotos: [new Blob(['second'])] };
+const restored = mergeSavedUpdate(savedPhotos, stale);
+assert.equal(restored.photo, savedPhotos.photo);
+assert.deepEqual(restored.morePhotos, savedPhotos.morePhotos);
 
 const ambiguous = scan('Amount due: €8450\nPayee: Electric Co\nIBAN: DE89370400440532013000');
 assert.equal(ambiguous.amount.value?.alt, 84.5);

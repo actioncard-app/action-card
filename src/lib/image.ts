@@ -206,11 +206,13 @@ export async function normalizeImage(file: File): Promise<File> {
   const plain = /^image\/(jpeg|png|webp|gif|bmp)$/i.test(file.type) && file.size <= 4_000_000;
   let bmp: ImageBitmap | HTMLImageElement;
   try { bmp = await loadBitmap(file); } catch (e) { throw new ImageOpenError(`cannot decode ${file.type || file.name || 'image'}: ${(e as Error)?.message ?? e}`); }
-  const { w, h } = dims(bmp);
-  if (!w || !h) throw new ImageOpenError('image has no size');
-  if (plain && !isHeicLike(file) && Math.max(w, h) <= MAX_INPUT_SIDE) { if ('close' in bmp) bmp.close(); return file; }
-  const c = drawScaled(bmp, MAX_INPUT_SIDE);
-  if ('close' in bmp) bmp.close();
+  let c: HTMLCanvasElement;
+  try {
+    const { w, h } = dims(bmp);
+    if (!w || !h) throw new ImageOpenError('image has no size');
+    if (plain && !isHeicLike(file) && Math.max(w, h) <= MAX_INPUT_SIDE) return file;
+    c = drawScaled(bmp, MAX_INPUT_SIDE);
+  } finally { if ('close' in bmp) bmp.close(); }
   const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
   if (!blob) throw new ImageOpenError('could not re-encode image');
   return new File([blob], (file.name || 'photo').replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg', lastModified: file.lastModified });

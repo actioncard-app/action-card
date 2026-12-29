@@ -8,7 +8,7 @@ function db() {
       const s = d.createObjectStore('cards', { keyPath: 'id' });
       s.createIndex('createdAt', 'createdAt');
     },
-  });
+  }).catch(error => { dbp = null; throw error; });
   return dbp;
 }
 // Photos are stored as ArrayBuffer + MIME type, not as Blob: WebKit refuses Blobs in IndexedDB in ephemeral /
@@ -24,7 +24,24 @@ async function toStored(c: SavedCard): Promise<Stored> {
 function fromStored(s: Stored): SavedCard {
   return { ...s, photo: s.photo ? get(s.photo) : undefined, morePhotos: s.morePhotos?.map(get) };
 }
-export async function saveCard(c: SavedCard) { await (await db()).put('cards', await toStored(c)); }
+// A stale editor may update an existing row only. Check and write in one transaction.
+export function mergeSavedUpdate(previous: Stored | undefined, next: Stored): Stored {
+  if (!previous) throw new Error('This saved letter was deleted.');
+  return {
+    ...next,
+    photo: next.photo ?? previous.photo,
+    morePhotos: next.morePhotos ?? previous.morePhotos,
+  };
+}
+
+export async function saveCard(c: SavedCard, existing = false) {
+  const record = await toStored(c);
+  const database = await db();
+  if (!existing) { await database.put('cards', record); return; }
+  const tx = database.transaction('cards', 'readwrite');
+  const previous: Stored | undefined = await tx.store.get(record.id);
+  await Promise.all([tx.store.put(mergeSavedUpdate(previous, record)), tx.done]);
+}
 // Convert blobs before opening the transaction. IndexedDB may close an idle
 // transaction while a FileReader or Blob.arrayBuffer() promise is pending.
 export async function addRestoredCards(cards: SavedCard[]) {

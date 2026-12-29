@@ -80,7 +80,7 @@ function fixDroppedDecimals(text: string, words: { text: string; bbox: Box }[], 
       const gray = new Uint8Array(w * h);
       for (let i = 0; i < w * h; i++) gray[i] = (px[i * 4] * 299 + px[i * 4 + 1] * 587 + px[i * 4 + 2] * 114) / 1000;
       const fixed = recoverDecimal(gray, w, h, t);
-      if (fixed) { console.info(`[ocr] decimal point recovered from the image: ${t} -> ${fixed}`); text = text.replace(t, fixed); }
+      if (fixed) text = text.replace(t, fixed);
     }
   } catch { /* keep the OCR text */ }
   return text;
@@ -105,8 +105,9 @@ export async function runOcr(file: Blob, docLanguage: ReadLang | 'auto', onProgr
   try {
     onProgress({ stage: 'Preparing image', progress: 0 });
     const bmp = await loadBitmap(file);
-    let pre = preprocessForOcr(bmp, 2000);
-    if ('close' in bmp) bmp.close();
+    let pre: ReturnType<typeof preprocessForOcr>;
+    try { pre = preprocessForOcr(bmp, 2000); }
+    finally { if ('close' in bmp) bmp.close(); }
     // iOS app: Apple Vision first (faster, better on photos); Tesseract below stays the fallback and the web engine
     if (isNative()) {
       try {

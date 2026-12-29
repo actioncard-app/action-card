@@ -49,15 +49,16 @@ export default defineConfig({
       workbox: {
         // Precache the app shell, the SIMD OCR core and the 6 rule-language traineddata files so OCR works offline.
         // The 12 extra reading languages (2-3 MB each) are cached on first use by the runtime rule below.
-        globPatterns: ['**/*.{js,mjs,css,ico,png,svg,webmanifest}', 'tesseract/lang/{eng,deu,fra,spa,ita,por}.traineddata.gz', 'tesseract/worker.min.js', 'tesseract/core/tesseract-core-simd-lstm.wasm.js'],
+        globPatterns: ['index.html', '**/*.{js,mjs,css,ico,png,svg,webmanifest}', 'tesseract/lang/{eng,deu,fra,spa,ita,por}.traineddata.gz', 'tesseract/worker.min.js', 'tesseract/core/tesseract-core-simd-lstm.wasm.js'],
         globIgnores: ['tesseract/core/tesseract-core-lstm.wasm.js'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         importScripts: ['share-target-sw.js'],
         clientsClaim: true,
         skipWaiting: true,
         cleanupOutdatedCaches: true,
-        navigateFallback: null,
-        // Pages: always ask the network first, so a reload after a deploy gets the new index.html and its new bundles.
+        navigateFallback: 'index.html',
+        navigateFallbackAllowlist: [new RegExp('^' + base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:index\\.html)?(?:\\?.*)?$')],
+        // Other pages (privacy, support) use the network first.
         // Offline (or a slow network) falls back to the last cached copy. Made-up paths get the server's 404 page.
         runtimeCaching: [
           {

@@ -18,7 +18,7 @@ import { AI_ENABLED, aiAvailable } from '../lib/ai-flag';
 // iOS app opens them in Safari instead of navigating its own web view away.
 const SITE = 'https://actioncard-app.github.io/action-card/';
 
-export default function SettingsScreen({ settings, onChange, onShowIntro, lockCfg, onClear, onLockChange, onLockNow }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void; lockCfg: AppLockConfig; onClear: () => Promise<void>; onLockChange: (cfg: AppLockConfig) => void; onLockNow: () => void }) {
+export default function SettingsScreen({ settings, onChange, onShowIntro, lockCfg, onClear, onLockChange, onLockNow }: { settings: Settings; onChange: (s: Settings) => void; onShowIntro?: () => void; lockCfg: AppLockConfig; onClear: () => Promise<string>; onLockChange: (cfg: AppLockConfig) => void; onLockNow: () => void }) {
   const t = useT();
   const [key, setKey] = useState(settings.xaiKey);
   const [model, setModel] = useState(settings.xaiModel);
@@ -107,7 +107,7 @@ export default function SettingsScreen({ settings, onChange, onShowIntro, lockCf
         {confirmClear ? (
           <div className="row-btns">
             <button className="btn small danger" data-testid="clear-confirm" onClick={async () => {
-              try { await onClear(); setConfirmClear(false); setClearMsg(t('all_deleted') + ' · ' + tv11(settings.userLanguage, 'renewals_title') + ' 0'); }
+              try { const warning = await onClear(); setConfirmClear(false); setClearMsg(warning || t('all_deleted') + ' · ' + tv11(settings.userLanguage, 'renewals_title') + ' 0'); }
               catch { setClearMsg('Could not complete deletion. Check device storage and notifications.'); }
             }}>{t('delete_all_yes')} · {tv11(settings.userLanguage, 'clear_all')}</button>
             <button className="btn small ghost" onClick={() => setConfirmClear(false)}>{t('cancel')}</button>
