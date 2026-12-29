@@ -43,7 +43,8 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     private var genDone = false
     private var peakMB = 0.0
     private var scheduledSec = 0.0
-    private var playStart = CFAbsoluteTimeGetCurrent()
+    private var bufferedSec = 0.0
+    private var playbackTimeout: DispatchWorkItem?
     private var idleWork: DispatchWorkItem? = nil
     private var lexicon: Lexicon? = nil
     private var observations: [NSKeyValueObservation] = []
@@ -223,7 +224,7 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let ready = DispatchQueue.main.sync { () -> Bool in
                 guard gen == self.generation else { return false }
-                self.pending = 0; self.genDone = false; self.scheduledSec = 0; self.idleWork?.cancel()
+                self.pending = 0; self.genDone = false; self.scheduledSec = 0; self.bufferedSec = 0; self.idleWork?.cancel()
                 do { try self.setupAudio(rate: Double(self.ttsRate)); return true }
                 catch { self.fail(gen, error.localizedDescription); return false }
             }
@@ -263,11 +264,14 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
                     DispatchQueue.main.async {
                         if gen != self.generation { return }
                         guard self.audio.isRunning else { self.fail(gen, "Audio output unavailable"); return }
-                        self.scheduledSec += Double(n) / Double(a_rate)
+                        let duration = Double(n) / Double(a_rate)
+                        self.scheduledSec += duration
+                        self.bufferedSec += duration
                         self.pending += 1
-                        self.player.scheduleBuffer(buf) { DispatchQueue.main.async { self.bufferDone(gen) } }
+                        self.player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { _ in
+                            DispatchQueue.main.async { self.bufferDone(gen, duration: duration) }
+                        }
                         if isFirst {
-                            self.playStart = CFAbsoluteTimeGetCurrent()
                             self.player.play()
                             self.notifyListeners("neuralStart", data: ["firstAudioMs": firstMs, "loadMs": loadMs,
                                                                        "footprintMB": Self.footprintMB(), "audioOutput": true,
@@ -281,13 +285,20 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
                 guard self.scheduledSec > 0 else { self.fail(gen, "Voice produced no audio"); return }
                 self.genDone = true
                 self.notifyListeners("neuralGenerated", data: ["audioSec": self.scheduledSec,
-                                                               "playedSec": CFAbsoluteTimeGetCurrent() - self.playStart, "pending": self.pending])
+                                                               "playedSec": self.scheduledSec - self.bufferedSec, "pending": self.pending])
                 if self.pending == 0 { self.finish(gen, reason: "finished"); return }
-                // Missing buffer callbacks can indicate a lost audio route.
-                let left = max(0, self.scheduledSec - (CFAbsoluteTimeGetCurrent() - self.playStart)) + 1.0
-                DispatchQueue.main.asyncAfter(deadline: .now() + left) { self.fail(gen, "Audio playback timed out") }
+                self.armPlaybackTimeout(gen)
             }
         }
+    }
+
+    // Generation can stall between sentences. Only completed buffers count as played.
+    // Arm after the final schedule and renew on playback progress.
+    private func armPlaybackTimeout(_ gen: Int) {
+        playbackTimeout?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.fail(gen, "Audio playback timed out") }
+        playbackTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + bufferedSec + 1.0, execute: work)
     }
 
     private func fail(_ gen: Int, _ message: String) {
@@ -300,10 +311,13 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
         scheduleIdleRelease()
     }
 
-    private func bufferDone(_ gen: Int) {
+    private func bufferDone(_ gen: Int, duration: Double) {
         guard gen == generation else { return }
         pending -= 1
-        if pending <= 0 && genDone { finish(gen, reason: "finished") }
+        bufferedSec = max(0, bufferedSec - duration)
+        guard genDone else { return }
+        if pending == 0 { finish(gen, reason: "finished") }
+        else { armPlaybackTimeout(gen) }
     }
     private func finish(_ gen: Int, reason: String) {
         guard gen == generation else { return }
@@ -314,6 +328,7 @@ public class NeuralSpeechPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     /// Free the model (hundreds of MB) 90 s after speaking stops; the next speak loads it again (about 1 s).
     private func scheduleIdleRelease() {
+        playbackTimeout?.cancel()
         idleWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.genQueue.async { self?.releaseEngine() } }
         idleWork = w

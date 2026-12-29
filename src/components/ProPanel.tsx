@@ -33,12 +33,13 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (can) Promise.all(PLANS.map((p) => proProduct(p))).then(([y, m]) => setInfo({ year: y, month: m })); ref.current?.focus(); }, [can]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  useEffect(() => { if (owned) setMsg(null); }, [owned]);
   const buy = async () => {
     setBusy(true); setMsg(null);
     const r = await buyPro(plan);
     setBusy(false);
     syncPro();
-    if (r !== 'purchased') setMsg(t(r === 'cancelled' ? 'pro_cancelled' : 'pro_unavailable'));
+    if (r !== 'purchased') setMsg(t(r === 'pending' ? 'pro_pending' : r === 'cancelled' ? 'pro_cancelled' : 'pro_unavailable'));
   };
   const restore = useRestore(setBusy, setMsg);
   return (
@@ -71,7 +72,7 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
           <button className="btn primary block" onClick={buy} disabled={busy} data-testid="pro-buy" data-trial={trial ? '1' : '0'}>{trial ? t('pro_start_trial') : price ? `${t('pro_subscribe')} · ${t(yr ? 'pro_price_year' : 'pro_price_month', { price })}` : t('pro_subscribe')}</button>
         ) : <p className="small muted" data-testid="pro-web">{t('pro_web')}</p>}
         {can && <button className="btn ghost block" onClick={restore} disabled={busy} data-testid="pro-restore">{t('pro_restore_all')}</button>}
-        {msg && <p className="small" role="status" data-testid="pro-msg">{msg}</p>}
+        {!owned && msg && <p className="small" role="status" data-testid="pro-msg">{msg}</p>}
         <p className="small muted" data-testid="pro-renew">
           {trial && !owned
             ? <span data-testid="pro-trial-terms">{t(yr ? 'pro_trial_terms_year' : 'pro_trial_terms', { price: price ?? t(yr ? 'pro_price_store_year' : 'pro_price_store') })}</span>

@@ -2,6 +2,7 @@
 // the page has a real text layer (a PDF made by a computer, not a scan) that text is used directly instead of OCR.
 // pdf.js (legacy build, for older iOS Safari) is only loaded when a PDF is opened; its worker is a same-origin file
 // precached for offline use. Everything stays on the device.
+import './promise-with-resolvers';
 import { canvasToBlob } from './image';
 
 export const MAX_PDF_PAGES = 10;
@@ -17,15 +18,14 @@ export function textFromItems(items: { str?: string; hasEOL?: boolean }[]): stri
 }
 export const usableText = (t: string) => (t.match(/\p{L}/gu) ?? []).length >= 40;
 
-export async function pdfToPages(file: Blob, onPage?: (i: number, n: number) => void): Promise<{ pages: PdfPage[]; total: number }> {
+export async function pdfToPages(file: Blob, onPage?: (i: number, n: number) => void, maxPages = MAX_PDF_PAGES): Promise<{ pages: PdfPage[]; total: number }> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-  const workerUrl = (await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')).default;
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  if (typeof Worker !== 'undefined') pdfjs.GlobalWorkerOptions.workerSrc = (await import('./pdf.worker?worker&url')).default;
   const task = pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), useSystemFonts: true, isImageDecoderSupported: false, isOffscreenCanvasSupported: false });
   try {
     const doc = await task.promise;
     const total = doc.numPages;
-    const n = Math.min(total, MAX_PDF_PAGES);
+    const n = Math.min(total, MAX_PDF_PAGES, maxPages);
     const pages: PdfPage[] = [];
     for (let i = 1; i <= n; i++) {
       onPage?.(i, n);

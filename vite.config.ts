@@ -77,6 +77,11 @@ export default defineConfig({
       },
     }),
   ],
+  worker: {
+    format: 'es',
+    // Vite normally strips worker exports. PDF.js needs the named export for its main-thread fallback.
+    plugins: () => [{ name: 'pdf-worker-exports', options: options => ({ ...options, preserveEntrySignatures: 'strict' }) }],
+  },
   build: { target: ['safari15', 'ios15'], chunkSizeWarningLimit: 1200 },
   preview: { host: '0.0.0.0', port: 4173, strictPort: true },
 });

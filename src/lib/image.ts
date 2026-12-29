@@ -1,4 +1,5 @@
 /** Image loading + preprocessing for OCR (runs in the browser, on-device). */
+import { nativeHeicToJpeg } from './native';
 import { findDocumentQuad, quadSize, warpQuadToGray, estimateSkew, rotateGray, verticalTextRatio, rotate90, inkOutsideQuad, type Quad } from './geometry';
 
 /** verticalTextRatio above this = the photo is sideways (measured on the sample sets, see README). */
@@ -205,7 +206,14 @@ export async function normalizeImage(file: File): Promise<File> {
   if (!file.size) throw new ImageOpenError('empty file');
   const plain = /^image\/(jpeg|png|webp|gif|bmp)$/i.test(file.type) && file.size <= 4_000_000;
   let bmp: ImageBitmap | HTMLImageElement;
-  try { bmp = await loadBitmap(file); } catch (e) { throw new ImageOpenError(`cannot decode ${file.type || file.name || 'image'}: ${(e as Error)?.message ?? e}`); }
+  try { bmp = await loadBitmap(file); }
+  catch (e) {
+    if (isHeicLike(file)) {
+      const jpeg = await nativeHeicToJpeg(file).catch(() => null);
+      if (jpeg) return jpeg;
+    }
+    throw new ImageOpenError(`cannot decode ${file.type || file.name || 'image'}: ${(e as Error)?.message ?? e}`);
+  }
   let c: HTMLCanvasElement;
   try {
     const { w, h } = dims(bmp);

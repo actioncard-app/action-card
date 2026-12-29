@@ -11,7 +11,9 @@ export interface VisionPlugin {
   recognize(o: { image: string; languages: string[]; languageCorrection?: boolean }): Promise<VisionResult>;
   supportedLanguages(): Promise<{ languages: string[] }>;
 }
-export const VisionOCR = registerPlugin<VisionPlugin>('VisionOCR');
+export const VisionOCR = registerPlugin<VisionPlugin & {
+  decodeImage(o: { image: string }): Promise<{ jpeg: string }>;
+}>('VisionOCR');
 
 /** Vision language codes for our document languages. Vision silently lacks some (checked at runtime natively). */
 export const VISION_CODE: Record<ReadLang, string> = {
@@ -71,7 +73,7 @@ export function meanConfidence(lines: VisionLine[]): number {
   return n ? Math.round((s / n) * 1000) / 10 : 0;
 }
 
-const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
+export const toBase64 = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] ?? ''); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
 
 /** Recognise text with Apple Vision. docLanguage first (Vision prioritises the order), then the rest. */
 export async function visionOcr(file: Blob, docLanguage: ReadLang | 'auto', plugin: VisionPlugin = VisionOCR): Promise<{ text: string; confidence: number; lines: VisionLine[] }> {

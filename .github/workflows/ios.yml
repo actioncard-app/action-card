@@ -23,9 +23,9 @@ on:
         type: string
         default: ''
       pro_enabled:
-        description: 'Show LetterScan Pro (paywall). Only once the IAP com.benjiferguson.letterscan.pro exists in App Store Connect'
+        description: 'Enable LetterScan Pro subscriptions and free Core limits'
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read

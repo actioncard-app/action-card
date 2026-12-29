@@ -29,7 +29,7 @@ import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
 import { stopSpeaking } from '../lib/speech';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
 
-interface Props { current: Current; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
+interface Props { current: Current; onTrackReminder?: () => boolean; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
 
 const CURRENCIES = ['EUR', 'GBP', 'USD', 'CHF', 'BRL'];
 
@@ -58,7 +58,7 @@ function SimpleEditor({ initial, type, done, cancel }: { initial: string; type: 
   );
 }
 
-export default function CardView({ current, onChange, onSteps, onSave, onNew, onAddPage, error }: Props) {
+export default function CardView({ current, onTrackReminder, onChange, onSteps, onSave, onNew, onAddPage, error }: Props) {
   const { card, thumbnail, photo, morePhotos, saved } = current;
   const L = card.userLanguage; // card contents (next action, replies, dates) keep the language they were made in
   const t = useT(); // interface language
@@ -119,6 +119,9 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const markReplied = async () => {
     if (await workflow({ ...card, status: 'replied', repliedAt: Date.now() })) setAskFollowUp(true);
   };
+  // The pre-schedule save can advance the IndexedDB revision while iOS is asking permission.
+  const latest = useRef({ card, workflow });
+  latest.current = { card, workflow };
   const remindStatusRef = useRef<HTMLDivElement>(null);
   // Always show the result right under the Remind me button, scrolled into view (never fail silently).
   const showRemind = (msg: string) => {
@@ -132,12 +135,15 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     try {
       // Save a changed deadline before replacing any existing notification.
       if (current.existing && !saved && !await workflow(card)) { showRemind(tv11(ul, 'rem_failed')); return; }
+      if (onTrackReminder?.() === false) return;
       const days = [...pro.reminderDays];
       const res = await scheduleDeadlineReminderResult(card, DOC_TYPE_LABEL[type][L],
         t('rem_soon', { date: formatDate(iso, L) }), t('rem_today'), days);
       if (res.status === 'failed') return showRemind(tv11(ul, 'rem_failed'));
       if (res.status === 'set' || res.status === 'deferred') {
-        await workflow({ ...card, deadlineReminder: { iso, days } });
+        const active = latest.current;
+        if (active.card.deadline.value !== iso || isCardDone(active.card)) return;
+        if (!await active.workflow({ ...active.card, deadlineReminder: { iso, days } })) return;
         if (res.status === 'deferred') return showRemind(tv11(ul, 'rem_deferred'));
         const when = new Date(res.at[0]).toLocaleString(ul, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
         return showRemind(tv11(ul, 'rem_set_for', { n: res.count, when }));
@@ -152,6 +158,8 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
     if (!await workflow({ ...card, status: iso ? 'waiting' : 'replied', followUpIso: iso })) return;
     setAskFollowUp(false);
     if (!iso) return;
+    try { if (onTrackReminder?.() === false) return; }
+    catch { showRemind(tv11(ul, 'rem_failed')); return; }
     const date = tv11(ul, 'followup_set', { date: formatDateShort(iso, ul) });
     const n = await scheduleFollowUpReminder(card.id, iso, card.title || DOC_TYPE_LABEL[type][L], date).catch(() => 0);
     if (!n && hasDeferredReminders('followup:' + card.id)) return setRemind(date);

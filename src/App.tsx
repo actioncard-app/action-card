@@ -10,7 +10,10 @@ import type { OcrProgress } from './lib/ocr';
 // OCR code (tesseract.js client + image pipeline) is its own chunk, warmed right after first paint.
 const loadOcr = () => import('./lib/ocr');
 import { extractRules } from './lib/extract';
-import { cancelAllReminders, clearDocumentCopies, backfillReminders, reconcileCardReminders, isNative } from './lib/native';
+import {
+  importAvailability, type IncomingDocument, OpenFileTooLarge, listenOpenFile, isNative, clearDocumentCopies,
+  cleanupUnsavedReminders, trackUnsavedReminders, cancelAllReminders, backfillReminders, reconcileCardReminders,
+} from './lib/native';
 import { stopSpeaking } from './lib/speech';
 import { loadBitmap, drawScaled, canvasToBlob, normalizeImage } from './lib/image';
 import { processErrorText, isOcrLoadError } from './lib/scan-errors';
@@ -23,11 +26,11 @@ import CardView from './components/CardView';
 import HistoryScreen from './components/HistoryScreen';
 import SettingsScreen from './components/SettingsScreen';
 import { LockScreen } from './components/LockScreen';
-import { resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
+import { APP_LOCK_KEY, pinChanged, resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
 import { Paywall, ProCtx, reminderDaysFor, SaveLimitDialog } from './components/ProPanel';
 import { tv11 } from './lib/v11-copy';
 import { PRO_ENABLED, listenForProChanges, proExpiry, refreshPro } from './lib/pro';
-import { rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
+import { type SessionCard, afterSave, rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
 import { setBusyCheck, idleNow } from './lib/update';
 import ProcessingView from './components/ProcessingView';
 import { IconCamera, IconStack, IconGear, IconBack } from './components/Icons';
@@ -41,7 +44,7 @@ type Ask =
   | { kind: 'send'; text: string; items: { placeholder: string; kind: PiiKind }[]; resolve: (send: boolean) => void };
 
 type Tab = 'scan' | 'history' | 'settings';
-export interface Current { card: ActionCard; thumbnail: string; photo?: Blob; morePhotos?: Blob[]; saved: boolean; existing?: boolean }
+export type Current = SessionCard;
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('scan');
@@ -60,18 +63,36 @@ export default function App() {
   const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: () => void; reject: (reason: unknown) => void } | null>(null);
   const [lockCfg, setLockCfg] = useState<AppLockConfig>(() => loadAppLock());
   const [locked, setLocked] = useState<boolean>(lockCfg.enabled);
-  const [incoming, setIncoming] = useState<File[]>([]);
+  const [incoming, setIncoming] = useState<IncomingDocument[]>([]);
+  const [paused, setPaused] = useState(false);
+  const opening = useRef(false);
+  const [saving, setSaving] = useState(0);
+  const [entitlementReady, setEntitlementReady] = useState(() => !PRO_ENABLED || !isNative());
+  const currentRef = useRef(current);
+  const lockedRef = useRef(locked);
+  useLayoutEffect(() => { currentRef.current = current; lockedRef.current = locked; }, [current, locked]);
   const [foreground, setForeground] = useState(typeof document === 'undefined' || !document.hidden);
   const [deferred, setDeferred] = useState(0);
   const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
+    const syncLock = () => {
+      const latest = loadAppLock();
+      setLockCfg(latest);
+      if (!latest.enabled) setLocked(false);
+      else if (pinChanged(lockCfg, latest)) setLocked(true);
+      return latest;
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === APP_LOCK_KEY || event.key === null) syncLock();
+    };
+    window.addEventListener('storage', onStorage);
     const visibility = (active: boolean) => {
       setForeground(active);
       if (!active) {
         hiddenAtRef.current ??= Date.now();
       } else {
-        if (shouldRelockAfterBackground(lockCfg, hiddenAtRef.current, Date.now())) setLocked(true);
+        if (shouldRelockAfterBackground(syncLock(), hiddenAtRef.current, Date.now())) setLocked(true);
         hiddenAtRef.current = null;
       }
     };
@@ -81,6 +102,7 @@ export default function App() {
       App.addListener('appStateChange', e => visibility(e.isActive)));
     return () => {
       document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('storage', onStorage);
       if (subscription) void subscription.then(handle => handle.remove());
     };
   }, [lockCfg]);
@@ -98,29 +120,22 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const revision = dataRevision.current;
-    const enqueue = (file: File) => { if (active) setIncoming(files => [...files, file]); };
+    const enqueue = (file: IncomingDocument) => { if (active) setIncoming(files => [...files, file]); };
     if (new URLSearchParams(location.search).has('shared') && 'caches' in window) {
       caches.open('share-target').then(async cache => {
         const response = await cache.match('shared-file');
         if (!response || !active) return;
         const blob = await response.blob();
         if (!active || revision !== dataRevision.current) return;
-        enqueue(new File([blob], decodeURIComponent(response.headers.get('x-name') ?? 'shared'), { type: blob.type }));
+        enqueue({ read: async () => new File([blob], decodeURIComponent(response.headers.get('x-name') ?? 'shared'), { type: blob.type }) });
         await cache.delete('shared-file');
         history.replaceState(null, '', location.pathname);
       }).catch(() => {});
     }
-    const listener = isNative() && import('./lib/native').then(({ listenOpenFile }) =>
-      active ? listenOpenFile(enqueue) : undefined);
+    const reportFailure = () => { if (active) setError(tv11(ul, 'copies_failed')); };
+    const listener = isNative() && listenOpenFile(enqueue, reportFailure).catch(reportFailure);
     return () => { active = false; if (listener) void listener.then(handle => handle?.remove()); };
   }, []);
-
-  useEffect(() => {
-    if (locked || !foreground || progress || !incoming.length || hiddenAtRef.current !== null) return;
-    setIncoming(files => files.slice(1));
-    setTab('scan');
-    void handleFile(incoming[0]);
-  }, [incoming, locked, foreground, progress]);
 
   useEffect(() => {
     if (!isNative()) return;
@@ -157,10 +172,18 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!PRO_ENABLED || !foreground || !isNative()) return;
-    const check = () => { void refreshPro().then(syncPro); };
+    let active = true;
+    // If StoreKit stalls offline, continue with the cached expiry. A late result still updates Pro.
+    const timeout = window.setTimeout(() => setEntitlementReady(true), 3500);
+    const check = () => { void refreshPro().then(() => {
+      if (!active) return;
+      window.clearTimeout(timeout);
+      syncPro();
+      setEntitlementReady(true);
+    }); };
     check();
     const poll = window.setInterval(check, 5 * 60_000);
-    return () => window.clearInterval(poll);
+    return () => { active = false; window.clearTimeout(timeout); window.clearInterval(poll); };
   }, [foreground, online]);
   useEffect(() => {
     if (!foreground || !proOwned || !Number.isFinite(expiry)) return;
@@ -177,6 +200,45 @@ export default function App() {
   useEffect(() => { document.documentElement.dataset.theme = proOwned ? settings.theme ?? 'default' : 'default'; }, [proOwned, settings.theme]);
   const pro = { owned: proOwned, syncPro, reminderDays: reminderDaysFor(settings, proOwned) };
   useEffect(() => { document.documentElement.lang = ul; document.documentElement.dir = RTL_LANGS.includes(ul) ? 'rtl' : 'ltr'; }, [ul]);
+
+  // One transfer/scan at a time. Keep the head for quota blocks, failed reads and retries.
+  const queue = importAvailability({
+    entitlementReady, foreground, locked, current, paused,
+    scanning: !!(progress || limitWall || ask), saving: !!(saving || saveAsk),
+  });
+  const removeIncoming = (item: IncomingDocument) => {
+    setIncoming(files => files.filter(file => file !== item));
+  };
+  async function openNext() {
+    const item = incoming[0];
+    if (!item || !queue.next || opening.current || hiddenAtRef.current !== null) return;
+    setPaused(true);
+    if (!canScan(proOwned)) { setLimitWall('scans'); return; }
+    opening.current = true;
+    const revision = dataRevision.current;
+    setTab('scan');
+    setProgress({ stage: 'Preparing image', progress: 0 });
+    setError(null);
+    try {
+      const file = await item.read();
+      if (revision !== dataRevision.current || currentRef.current !== current || lockedRef.current || hiddenAtRef.current !== null) return;
+      if (await handleFile(file)) {
+        setCameFrom('scan');
+        removeIncoming(item);
+      }
+    } catch (e) {
+      if (revision === dataRevision.current) setError(t(e instanceof OpenFileTooLarge ? 'open_large' : 'err_file_type'));
+    } finally {
+      opening.current = false;
+      setProgress(null);
+    }
+  }
+  useEffect(() => {
+    if (!incoming.length) { setPaused(false); return; }
+    // A new delivery must never interrupt a card, including an open editor on a saved card.
+    if (current || progress || saving) setPaused(true);
+    else if (queue.automatic) void openNext();
+  }, [incoming, current, progress, saving, queue.automatic]);
 
   /** Photo check before OCR: too dark / blurry / cut off / tilted -> ask "retake or use anyway?". */
   async function photoLooksOk(file: File): Promise<boolean> {
@@ -237,14 +299,14 @@ export default function App() {
     return card;
   }
 
-  async function run(file: File, page: number, work: (url: string) => Promise<void>) {
+  async function run(file: File, page: number, work: (url: string) => Promise<boolean | void>) {
     setError(null);
     const url = URL.createObjectURL(file);
     setPreview(url);
     setPageNo(page);
     setProgress({ stage: 'Preparing image', progress: 0 });
     try {
-      await work(url);
+      return await work(url);
     } catch (e) {
       setError(processErrorText(e, t));
     } finally {
@@ -262,10 +324,10 @@ export default function App() {
     setError(null);
     setProgress({ stage: 'Opening PDF', progress: 0 });
     try {
-      const { pdfToPages } = await import('./lib/pdfimport');
-      const { pages: all, total } = await pdfToPages(file, (i, n) => setProgress({ stage: `Opening PDF: page ${i} of ${n}`, progress: (i - 1) / n }));
-      if (!all.length) throw new Error('empty PDF');
-      const pages = limited ? all.slice(0, 1) : all; // multi-page letters are Pro
+      const { pdfToPages, MAX_PDF_PAGES } = await import('./lib/pdfimport');
+      const { pages, total } = await pdfToPages(file, (i, n) =>
+        setProgress({ stage: `Opening PDF: page ${i} of ${n}`, progress: (i - 1) / n }), limited ? 1 : MAX_PDF_PAGES);
+      if (!pages.length) throw new Error('empty PDF');
       const texts: { text: string; confidence: number | null }[] = [];
       const photos: Blob[] = [];
       let thumb = '';
@@ -297,9 +359,10 @@ export default function App() {
       const note = [texts.every((x) => x.confidence === 100) ? t('pdf_text_layer') : '', limited && total > 1 ? t('core_pdf_first') : total > pages.length ? t('pdf_truncated', { n: pages.length, m: total }) : ''].filter(Boolean).join(' ');
       card = await finish(card, card.ocrConfidence);
       if (note) card = { ...card, modeNote: [note, card.modeNote].filter(Boolean).join(' ') };
-      if (revision !== dataRevision.current) return;
+      if (revision !== dataRevision.current || currentRef.current !== current) return;
       setCurrent({ card, thumbnail: thumb, photo: photos[0], morePhotos: photos.length > 1 ? photos.slice(1) : undefined, saved: false });
       if (!sample && limited && shouldCountScan(card.ocrText)) countScan();
+      return true;
     } catch (e) {
       const msg = (e as Error)?.message ?? String(e);
       setError(isOcrLoadError(e) ? t('err_ocr_load', { msg }) : t('err_pdf', { msg }));
@@ -330,9 +393,10 @@ export default function App() {
       card.pages = [{ text: ocr.text, confidence: ocr.confidence }];
       if (qr) card.payQr = qr;
       const finished = await finish(card, ocr.confidence);
-      if (revision !== dataRevision.current) return;
+      if (revision !== dataRevision.current || currentRef.current !== current) return;
       setCurrent({ card: finished, thumbnail: thumb, photo, saved: false });
       if (!sample && limited && shouldCountScan(card.ocrText)) countScan(); // counted only once readable text was extracted
+      return true;
     });
   }
 
@@ -358,9 +422,21 @@ export default function App() {
   }
 
   // ticking a step on a saved card updates the saved copy right away (ticks belong to that card)
-  const toRecord = (c: Current): SavedCard => ({ id: c.card.id, createdAt: c.card.createdAt, card: c.card, thumbnail: c.thumbnail, photo: c.photo, morePhotos: c.morePhotos });
+  const toRecord = (c: Current): SavedCard => ({ revision: c.revision, id: c.card.id, createdAt: c.card.createdAt, card: c.card, thumbnail: c.thumbnail, photo: c.photo, morePhotos: c.morePhotos });
   const writes = useRef(Promise.resolve());
-  function persist(c: Current, replace?: SavedCard) {
+  // Wait for a pending first save before deciding whether a discarded owner is orphaned.
+  useEffect(() => {
+    if (!isNative() || saving) return;
+    void writes.current.then(() => cleanupUnsavedReminders(currentRef.current?.card.id, async id => !!await getCard(id)))
+      .catch(() => setError(tv11(ul, 'cancel_failed')));
+  }, [current?.card.id, foreground, saving]);
+
+  async function whileSaving(work: () => Promise<void>) {
+    setSaving(n => n + 1);
+    try { await work(); } finally { setSaving(n => n - 1); }
+  }
+
+  function persist(c: Current, replace?: SavedCard, submitted = c) {
     const task = writes.current.then(async () => {
       const previous = await getCard(c.card.id);
       const before = previous?.card;
@@ -370,9 +446,8 @@ export default function App() {
       const card = { ...c.card };
       if (isCardDone(card) || card.deadlineReminder?.iso !== card.deadline.value) delete card.deadlineReminder;
       const record = toRecord({ ...c, card });
-      if (replace) await replaceCard(replace.id, record);
-      else await saveCard(record, !!(c.saved || c.existing));
-      setCurrent(prev => prev?.card.id === card.id ? { ...c, card, saved: true, existing: true } : prev);
+      const revision = replace ? await replaceCard(replace, record) : await saveCard(record, !!(c.saved || c.existing));
+      setCurrent(prev => afterSave(prev, submitted, { ...c, card }, revision));
       try {
         await reconcileCardReminders(before, c.card, replace?.id);
       } catch { setError(tv11(ul, 'cancel_failed')); }
@@ -388,6 +463,7 @@ export default function App() {
     try { await cancelAllReminders(); } catch { warnings.push(tv11(ul, 'cancel_failed')); }
     try { await clearDocumentCopies(); } catch { warnings.push(tv11(ul, 'copies_failed')); }
     setIncoming([]);
+    setPaused(false);
     clearRenewals();
     await clearAll();
     dataRevision.current++;
@@ -414,7 +490,7 @@ export default function App() {
   }
 
   const [cameFrom, setCameFrom] = useState<Tab>('scan');
-  const openSaved = (s: SavedCard) => { setCurrent({ card: s.card, thumbnail: s.thumbnail, photo: s.photo, morePhotos: s.morePhotos, saved: true }); setCameFrom('history'); setTab('scan'); };
+  const openSaved = (s: SavedCard) => { setCurrent({ revision: s.revision, card: s.card, thumbnail: s.thumbnail, photo: s.photo, morePhotos: s.morePhotos, saved: true }); setCameFrom('history'); setTab('scan'); };
   const cardOpen = !locked && tab === 'scan' && !!current && !progress;
   const closeCardNow = () => { stopSpeaking(); setCurrent(null); setTab(cameFrom); setCameFrom('scan'); };
   // browser/Android Back on an open card returns to Home (or Saved) instead of leaving the app
@@ -428,7 +504,11 @@ export default function App() {
   }, []);
   const closeCard = () => { if (history.state?.lsCard) history.back(); else closeCardNow(); };
 
-  if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={() => resetForgottenPin(async () => {
+  if (locked) return <LockScreen key={lockCfg.salt} config={lockCfg} userLanguage={ul} onUnlock={() => {
+    const latest = loadAppLock();
+    setLockCfg(latest);
+    setLocked(pinChanged(lockCfg, latest));
+  }} onReset={() => resetForgottenPin(async () => {
     const warning = await clearData();
     if (warning) alert(warning);
   })} />;
@@ -442,22 +522,39 @@ export default function App() {
         <span className={`net ${online ? 'on sr-only' : 'off'}`} data-testid="net-status"><i className="net-dot" aria-hidden />{online ? t('online') : t('offline')}</span>
       </header>
       <main className="content">
+        {incoming.length > 0 && !progress && <div className="alert info small" role="status" data-testid="open-queue">
+          {current && !current.saved && <p>{t('open_wait')}</p>}
+          <button type="button" className="btn tiny secondary" disabled={!queue.next}
+            onClick={openNext}>{t('open_next', { n: incoming.length })}</button>
+          <button type="button" className="btn tiny ghost" disabled={!queue.ready} onClick={() => {
+            const item = incoming[0];
+            removeIncoming(item);
+            void item.dismiss?.().catch(() => setError(tv11(ul, 'copies_failed')));
+          }}>{t('cancel')}</button>
+        </div>}
         {deferred > 0 && <p className="alert info" role="status">{tv11(ul, 'rem_queue', { n: deferred })}</p>}
         {tab === 'scan' && (progress ? (
           <ProcessingView progress={progress} preview={preview} page={pageNo} />
         ) : current ? (
-          <CardView
+          <CardView key={current.card.id}
             current={current}
             onChange={(card) => setCurrent({ ...current, card, existing: current.saved || current.existing, saved: false })}
+            onTrackReminder={() => {
+              const active = currentRef.current;
+              if (active?.card.id !== current.card.id) return false;
+              if (!active.saved && !active.existing && isNative()) trackUnsavedReminders(active.card.id);
+              return true;
+            }}
             onSteps={async card => {
+              if (currentRef.current !== current) return;
               const c = { ...current, card };
-              if (c.saved || c.existing) await persist(c);
+              if (c.saved || c.existing) await whileSaving(() => persist(c, undefined, current));
               else {
                 setCurrent(c);
                 await reconcileCardReminders(current.card, card);
               }
             }}
-            onSave={() => save(current)}
+            onSave={() => whileSaving(() => save(current))}
             onNew={() => { stopSpeaking(); setCurrent(null); setCameFrom('scan'); setError(null); }}
             onAddPage={handleAddPage}
             error={error}

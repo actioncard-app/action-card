@@ -20,7 +20,11 @@ export const needsUnicode = (s: string) => /[^\t\r\n -~\u00a0-\u00ff€‚ƒ„�
 
 function canvasContext() {
   if (typeof document === 'undefined') return null;
-  try { return document.createElement('canvas').getContext('2d'); } catch { return null; }
+  try {
+    const ctx = document.createElement('canvas').getContext('2d');
+    if (ctx?.measureText) return ctx;
+  } catch { /* report allocation failure below */ }
+  throw new Error('Cannot export Unicode text because the browser could not create a 2D canvas.');
 }
 
 // Measure shaped runs, breaking long words and unspaced CJK only at grapheme boundaries.
@@ -49,7 +53,7 @@ function writeLines(doc: jsPDF, value: string, x: number, width: number, nextBas
   for (const paragraph of value.split(/\r\n?|\n/)) {
     const unicode = needsUnicode(paragraph);
     if (unicode) ctx ??= canvasContext();
-    if (!unicode || !ctx?.measureText) {
+    if (!unicode || !ctx) {
       // Headless environments without canvas: preserve unsupported code points as readable escapes.
       const safe = unicode ? Array.from(paragraph, c => needsUnicode(c)
         ? 'U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') : c).join('') : paragraph;
@@ -84,10 +88,13 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   const L = card.userLanguage;
   const W = 210, M = 16, CW = W - 2 * M;
   let y = 18;
-  const ensure = (h: number) => { if (y + h > 282) { doc.addPage(); y = 18; } };
+  const thumbWidth = 40, thumbHeight = thumbWidth * 1.3;
+  let thumbnailBottom = 0;
+  const ensure = (h: number) => { if (y + h > 282) { doc.addPage(); y = 18; thumbnailBottom = 0; } };
   const text = (s: string, size = 10, style: 'normal' | 'bold' | 'italic' = 'normal', color: [number, number, number] = [20, 20, 20]) => {
     doc.setFont('helvetica', style); doc.setFontSize(size); doc.setTextColor(...color);
-    writeLines(doc, s, M, CW, () => {
+    // Keep the whole paragraph clear of the thumbnail, including rasterized lines.
+    writeLines(doc, s, M, y < thumbnailBottom ? CW - thumbWidth - 4 : CW, () => {
       ensure(size * 0.5);
       y += size * 0.5;
       return y - size * 0.14;
@@ -107,7 +114,10 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   y += 4;
 
   if (thumbnail && !card.manual) {
-    try { doc.addImage(thumbnail, 'JPEG', W - M - 40, y, 40, 40 * 1.3); } catch { /* ignore */ }
+    try {
+      doc.addImage(thumbnail, 'JPEG', W - M - thumbWidth, y, thumbWidth, thumbHeight);
+      thumbnailBottom = y + thumbHeight + 2;
+    } catch { /* omit invalid thumbnail */ }
   }
   const field = (label: string, f: Field<unknown>, shown: string) => {
     ensure(18);
@@ -125,10 +135,11 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: Lang = 'en',
   const days = card.deadline.value ? daysUntil(card.deadline.value) : 0;
   const today = new Date().toLocaleDateString(ul);
   field(dlLabel, card.deadline.calc && !card.deadline.edited ? { ...card.deadline, snippet: null } : card.deadline, card.deadline.value ? isCardDone(card) ? formatDate(card.deadline.value, L) + ' · ' + statusLabel(cardStatus(card), ul) : `${formatDate(card.deadline.value, L)} (${days >= 0 ? t('pdf_days_left', { n: days, date: today }) : t('pdf_days_ago', { n: -days, date: today })})` : '');
+  if (card.received) text(t('pdf_received', { date: formatDate(card.received.iso, L) }), 8.5, 'italic', [60, 60, 60]);
   if (card.deadline.calc && !card.deadline.edited) {
     const c = card.deadline.calc;
     text(`${t('rule_in_doc')} "${c.ruleSnippet}"`, 8.5, 'italic', [60, 60, 60]);
-    text(c.base ? `${t('start_in_doc', { label: c.base.label })} "${c.base.snippet}"` : t('pdf_no_start'), 8.5, 'italic', [60, 60, 60]);
+    if (!card.received) text(c.base ? `${t('start_in_doc', { label: c.base.label })} "${c.base.snippet}"` : t('pdf_no_start'), 8.5, 'italic', [60, 60, 60]);
     text(t('calculation', { calc: calcText(c, (i) => formatDate(i, L)) }), 9, 'bold', [15, 76, 92]);
     y += 3;
   }

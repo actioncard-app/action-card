@@ -5,6 +5,7 @@
 // Everything runs on the device; no network. NOT YET BUILT OR RUN: written on Linux without Xcode.
 import Foundation
 import UIKit
+import ImageIO
 import Vision
 import Capacitor
 
@@ -13,6 +14,7 @@ public class VisionOCRPlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "VisionOCRPlugin"
     public let jsName = "VisionOCR"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "decodeImage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "recognize", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "supportedLanguages", returnType: CAPPluginReturnPromise),
     ]
@@ -25,6 +27,27 @@ public class VisionOCRPlugin: CAPPlugin, CAPBridgedPlugin {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         call.resolve(["languages": supported(request)])
+    }
+
+    // Older WebKit cannot decode HEIF. Apply EXIF orientation and downsample before
+    // handing a JPEG back across the bridge, even for a full-resolution camera original.
+    @objc func decodeImage(_ call: CAPPluginCall) {
+        guard let image = call.getString("image") else { call.reject("No image"); return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 3000
+            ]
+            guard let data = Data(base64Encoded: image),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let bitmap = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let jpeg = UIImage(cgImage: bitmap).jpegData(compressionQuality: 0.9) else {
+                call.reject("Could not decode HEIF image")
+                return
+            }
+            call.resolve(["jpeg": jpeg.base64EncodedString()])
+        }
     }
 
     @objc func recognize(_ call: CAPPluginCall) {

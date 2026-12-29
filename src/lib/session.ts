@@ -3,7 +3,15 @@
 import type { ActionCard } from './types';
 
 const KEY = 'action-card-current';
-export interface SessionCard { card: ActionCard; thumbnail: string; photo?: Blob; morePhotos?: Blob[]; saved: boolean; existing?: boolean }
+export interface SessionCard { revision?: number; card: ActionCard; thumbnail: string; photo?: Blob; morePhotos?: Blob[]; saved: boolean; existing?: boolean }
+
+/** Complete only the submitted editor snapshot. Later local edits keep their fields and photos. */
+export function afterSave(current: SessionCard | null, submitted: SessionCard, written: SessionCard, revision: number): SessionCard | null {
+  if (!current || current.card.id !== submitted.card.id || current.revision !== submitted.revision) return current;
+  if (current === submitted) return { ...written, revision, saved: true, existing: true };
+  // A reopened saved snapshot must still conflict if it predates this write.
+  return current.saved ? current : { ...current, revision, existing: true };
+}
 
 const toDataUrl = (b: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(b); });
 function fromDataUrl(u: unknown): Blob | undefined {
@@ -19,7 +27,7 @@ export async function rememberCurrent(c: SessionCard | null): Promise<boolean> {
   const ticket = ++revision;
   try {
     if (!c) { sessionStorage.removeItem(KEY); return true; }
-    const base = { card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
+    const base = { revision: c.revision, card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
     let photo: string | undefined, morePhotos: string[] | undefined;
     try {
       photo = c.photo ? await toDataUrl(c.photo) : undefined;
@@ -46,7 +54,7 @@ export function restoreCurrent(): SessionCard | null {
     const v = JSON.parse(raw);
     if (!v?.card?.id) return null;
     const more = Array.isArray(v.morePhotos) ? v.morePhotos.map(fromDataUrl).filter(Boolean) as Blob[] : undefined;
-    return { card: v.card, thumbnail: v.thumbnail, photo: fromDataUrl(v.photo), morePhotos: more?.length ? more : undefined, saved: !!v.saved, existing: !!v.existing };
+    return { revision: v.revision, card: v.card, thumbnail: v.thumbnail, photo: fromDataUrl(v.photo), morePhotos: more?.length ? more : undefined, saved: !!v.saved, existing: !!v.existing };
   } catch { return null; }
 }
 

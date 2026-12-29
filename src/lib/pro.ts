@@ -8,12 +8,7 @@
 // needs no new build. The purchase itself is tested only in TestFlight/sandbox on a real iPhone.
 import { isNative } from './native';
 
-/**
- * Build flag. Pro (paywall, Unlock/Restore, Pro-gated buttons and settings) is only shown when the app is built with
- * VITE_PRO_ENABLED=true. Off by default: App Review rejects a purchase button whose in-app purchase does not exist yet.
- * Turn it back on once the IAP below is created (and submitted) in App Store Connect: set VITE_PRO_ENABLED=true for the
- * build (e.g. the iOS workflow's "pro_enabled" input). With the flag off every free feature works exactly as before.
- */
+// The signed iOS workflow enables subscriptions by default. Web builds can omit the flag.
 export const PRO_ENABLED = import.meta.env?.VITE_PRO_ENABLED === 'true'; // ?. : unit tests run outside Vite
 
 export const PRO_PRODUCT_ID = 'com.benjiferguson.letterscan.pro.monthly'; // auto-renewable subscription, ONE_MONTH (App Store Connect id 6829004577)
@@ -29,7 +24,7 @@ export const MANAGE_SUBS_URL = 'https://apps.apple.com/account/subscriptions';
 const CACHE = 'actioncard.pro.v1';
 const MOCK = 'actioncard.pro.mock'; // test hook, honoured on the web build only (never in the iOS app)
 
-export type BuyResult = 'purchased' | 'cancelled' | 'unavailable';
+export type BuyResult = 'purchased' | 'cancelled' | 'pending' | 'unavailable';
 /** price: StoreKit's localised price string. trial: the 7-day free trial is offered to this Apple ID (StoreKit's
  *  introductory offer is a free trial and the account is confirmed eligible). */
 export interface ProProduct { price: string | null; trial: boolean }
@@ -73,14 +68,18 @@ async function plugin() {
   return { NP: m.NativePurchases, SUBS: m.PURCHASE_TYPE.SUBS };
 }
 
-export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string }
-/** Pro is on only for a current, non-expired, non-revoked LetterScan Pro subscription. */
+export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; gracePeriodExpirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string }
+/** Effective end of a verified Pro entitlement, including StoreKit billing grace. */
 export function entitlementExpiry(purchases: readonly EntitlementLike[], now = Date.now()): number {
   let expiry = 0;
   for (const p of purchases) {
-    if (!PRO_IDS.includes(p.productIdentifier ?? '') || p.revocationDate || p.isActive === false
+    if (!PRO_IDS.includes(p.productIdentifier ?? '') || p.revocationDate
       || p.subscriptionState === 'expired' || p.subscriptionState === 'revoked') continue;
-    const end = Date.parse(p.expirationDate ?? '');
+    let end = Date.parse(p.expirationDate ?? '');
+    // StoreKit still returns this entitlement, but the plugin derives isActive from the original expiry.
+    if (p.subscriptionState === 'inGracePeriod') {
+      end = p.gracePeriodExpirationDate != null ? Date.parse(p.gracePeriodExpirationDate) : end + 16 * 86_400_000;
+    } else if (p.isActive === false) continue;
     if (end > now) expiry = Math.max(expiry, end);
   }
   return expiry;
@@ -148,9 +147,13 @@ export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
     }
     return 'cancelled';
   } catch (e) {
-    const msg = String((e as Error)?.message ?? e).toLowerCase();
-    return /cancel/.test(msg) ? 'cancelled' : 'unavailable';
+    return purchaseFailure(e);
   }
+}
+
+export function purchaseFailure(error: unknown): BuyResult {
+  const msg = String((error as Error)?.message ?? error);
+  return /pending/i.test(msg) ? 'pending' : /cancel/i.test(msg) ? 'cancelled' : 'unavailable';
 }
 
 /** "Restore purchases" (required by App Review): syncs with the App Store, then re-reads entitlements. */

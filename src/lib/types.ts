@@ -124,6 +124,8 @@ export interface ActionCard {
 }
 
 export interface SavedCard {
+  /** Legacy records without a revision start at zero. */
+  revision?: number;
   id: string;
   createdAt: number;
   card: ActionCard;

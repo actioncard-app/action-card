@@ -2,17 +2,20 @@ import type { Directory } from '@capacitor/filesystem';
 // Native (iOS app via Capacitor) features. The web/PWA build is unchanged: every function checks isNative() first
 // and the plugin code is only imported (dynamic import) inside the native app. Everything stays on the device.
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { localDateIso } from './renewals';
 import type { ActionCard } from './types';
 
 export const isNative = (): boolean => Capacitor.isNativePlatform();
 
+interface ReminderInfo { owner: string; localDate?: string; hour?: number; offset?: number }
+
 /** Minimal LocalNotifications adapter so reminder scheduling & cancellation can also be verified in unit tests. */
 export interface NotifDriver {
-  getPending?(): Promise<{ notifications: { id: number; title?: string; body?: string; schedule?: { at?: Date | string | number }; extra?: { owner?: string } }[] }>;
+  getPending?(): Promise<{ notifications: { id: number; title?: string; body?: string; schedule?: { at?: Date | string | number }; extra?: Partial<ReminderInfo> }[] }>;
   checkPermissions(): Promise<{ display: string }>;
   requestPermissions(): Promise<{ display: string }>;
   cancel(opts: { notifications: { id: number }[] }): Promise<unknown>;
-  schedule(opts: { notifications: { id: number; extra?: { owner: string }; title: string; body: string; schedule: { at: Date; allowWhileIdle?: boolean } }[] }): Promise<unknown>;
+  schedule(opts: { notifications: { id: number; extra?: ReminderInfo; title: string; body: string; schedule: { at: Date; allowWhileIdle?: boolean } }[] }): Promise<unknown>;
 }
 
 let customNotifDriver: NotifDriver | null = null;
@@ -75,9 +78,7 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   const type = m[1] || 'image/jpeg';
   let bytes: Uint8Array<ArrayBuffer>;
   if (/;base64/i.test(m[2] ?? '')) {
-    const bin = atob(m[3].replace(/\s/g, ''));
-    bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    bytes = decodeBase64(m[3]);
   } else {
     const txt = decodeURIComponent(m[3]);
     bytes = new Uint8Array(txt.length);
@@ -93,12 +94,17 @@ export function deadlineIds(id: string) {
   return [...new Set([...current, ...current.map(n => n % 10_000_000)])];
 }
 
-let queue = Promise.resolve();
-function serialized<T>(work: () => Promise<T>) {
-  const result = queue.then(work);
-  queue = result.then(() => {}, () => {});
-  return result;
+function serialQueue() {
+  let queue = Promise.resolve();
+  return function enqueue<T>(work: () => Promise<T>) {
+    const result = queue.then(work);
+    queue = result.then(() => {}, () => {});
+    return result;
+  };
 }
+
+const serialized = serialQueue();
+const readSerially = serialQueue();
 
 type Request = Parameters<NotifDriver['schedule']>[0]['notifications'][number];
 const DEFERRED_KEY = 'letterscan.deferred-reminders.v1';
@@ -119,39 +125,72 @@ function writeDeferred(items: Request[]) {
   }
 }
 
+// Calendar stages follow local wall time. Short same-day fallback timers remain relative.
+function reminderInfo(owner: string, at: Date): ReminderInfo {
+  return at.getHours() === 9 && !at.getMinutes() && !at.getSeconds() && !at.getMilliseconds()
+    ? { owner, localDate: localDateIso(at), hour: 9, offset: at.getTimezoneOffset() } : { owner };
+}
+
+function localizeReminder(request: Request): boolean {
+  const { extra, schedule } = request;
+  if (!extra?.localDate || extra.hour === undefined) return false;
+  const [year, month, day] = extra.localDate.split('-').map(Number);
+  const local = new Date(year, month - 1, day, extra.hour);
+  if (local.getTimezoneOffset() === extra.offset || !Number.isFinite(+local)) return false;
+  extra.offset = local.getTimezoneOffset();
+  schedule.at = local;
+  return true;
+}
+
 interface ReconcileResult { count: number; denied: boolean; at: number[]; deferred: boolean }
 function reconcile(owner: string, ids: number[], requests: Request[] = [], now = Date.now()): Promise<ReconcileResult> {
   return serialized(async () => {
     const none = (denied = false): ReconcileResult => ({ count: 0, denied, at: [], deferred: false });
     const driver = await getNotifDriver();
     if (!driver) return none();
-    if (requests.length && (await driver.checkPermissions()).display !== 'granted'
-      && (await driver.requestPermissions()).display !== 'granted') return none(true);
+    let { display } = await driver.checkPermissions();
+    if (display === 'prompt' && requests.length) display = (await driver.requestPermissions()).display;
+    const granted = display === 'granted';
+    const deferred = readDeferred().filter(r => r.extra?.owner !== owner);
+    if (!granted) writeDeferred(deferred);
 
     const pending = (await driver.getPending?.())?.notifications ?? [];
     const other = pending.filter(p => p.extra?.owner ? p.extra.owner !== owner : !ids.includes(p.id));
     const remove = new Set(ids.filter(id => !other.some(p => p.id === id)));
     for (const p of pending) if (p.extra?.owner === owner) remove.add(p.id);
 
+    // Editing or deleting an owner invalidates its former alerts even without permission.
+    if (!granted) {
+      if (remove.size) await driver.cancel({ notifications: [...remove].map(id => ({ id })) });
+      return none(true);
+    }
+
     // Keep unknown/legacy alerts in place if we cannot reconstruct them safely.
     const movable: Request[] = [];
+    const shifted: Request[] = [];
     for (const p of other) {
       const at = new Date(p.schedule?.at ?? NaN);
-      if (p.extra?.owner && p.title !== undefined && p.body !== undefined && +at > now) {
-        movable.push({ id: p.id, title: p.title, body: p.body, extra: { owner: p.extra.owner }, schedule: { at, allowWhileIdle: true } });
-      }
+      if (!p.extra?.owner || p.title === undefined || p.body === undefined) continue;
+      const req = { id: p.id, title: p.title, body: p.body, extra: { ...p.extra, owner: p.extra.owner }, schedule: { at, allowWhileIdle: true } };
+      if (localizeReminder(req)) {
+        remove.add(p.id);
+        if (+req.schedule.at > now) shifted.push(req);
+      } else if (+at > now) movable.push(req);
     }
-    const waiting = readDeferred().filter(r => +r.schedule.at > now && r.extra?.owner !== owner
+    deferred.forEach(localizeReminder);
+    const waiting = deferred.filter(r => +r.schedule.at > now
       && !other.some(p => p.id === r.id && p.extra?.owner === r.extra?.owner));
-    const used = new Set(other.map(p => p.id));
-    for (const req of requests) req.extra = { owner };
+    waiting.push(...shifted);
+    const unchanged = other.filter(p => !remove.has(p.id));
+    const used = new Set(unchanged.map(p => p.id));
+    for (const req of requests) req.extra = reminderInfo(owner, req.schedule.at);
     const candidates = [...waiting, ...requests];
     for (const req of candidates) {
       while (used.has(req.id)) req.id = req.id === 2147483647 ? 1 : req.id + 1;
       used.add(req.id);
     }
 
-    const slots = Math.max(0, 64 - (other.length - movable.length));
+    const slots = Math.max(0, 64 - (unchanged.length - movable.length));
     const ranked = [...movable, ...candidates].sort((a, b) => +a.schedule.at - +b.schedule.at);
     const overflow = ranked.slice(slots);
     for (const r of overflow) if (movable.includes(r)) remove.add(r.id);
@@ -181,6 +220,7 @@ export function cancelAllReminders() {
   return serialized(async () => {
     if (!customNotifDriver && !isNative()) return;
     writeDeferred([]);
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(UNSAVED_OWNERS);
     const driver = await getNotifDriver();
     if (!driver) return;
     if (!driver.getPending) throw new Error('Cannot enumerate reminders');
@@ -267,14 +307,18 @@ export function scheduleFollowUpReminder(id: string, iso: string, title: string,
   return reconcile(key, ids, stages(iso, [0], ids, title, () => body, now), now).then(r => r.count);
 }
 
-export function scheduleRenewalReminders(id: string, iso: string, days: readonly number[], title: string, body: (n: number) => string, now = Date.now()) {
+export function scheduleRenewalReminderResult(id: string, iso: string, days: readonly number[], title: string, body: (n: number) => string, now = Date.now()) {
   const key = 'renewal:' + id, ids = notifIdsForKey(key, 8);
   let list = stages(iso, days, ids, title, body, now);
   if (days.length && !list.length) {
     list = stages(iso, [1], ids, title, body, now);
     if (!list.length) list = stages(iso, [0], ids, title, body, now);
   }
-  return reconcile(key, ids, list, now).then(r => r.count);
+  return reconcile(key, ids, list, now);
+}
+
+export function scheduleRenewalReminders(...args: Parameters<typeof scheduleRenewalReminderResult>) {
+  return scheduleRenewalReminderResult(...args).then(r => r.count);
 }
 
 // ---- Optional native Face ID / Touch ID bridge hook (iOS LocalAuthentication plugin) ----
@@ -345,6 +389,7 @@ export async function clearDocumentCopies() {
   const results = await Promise.allSettled([
     'caches' in window && caches.delete('share-target'),
     isNative() && clearNativeCopies(),
+    isNative() && Capacitor.isPluginAvailable('OpenIn') && OpenIn.clear(),
   ]);
   if (results.some(r => r.status === 'rejected')) throw new Error('Could not remove temporary files');
 }
@@ -356,7 +401,7 @@ async function clearNativeCopies() {
     await Promise.all(files.map(async file => {
       if (!path && file.type === 'directory' && /^(?:.*-)?Inbox$/i.test(file.name)) {
         await sweep(directory, file.name);
-      } else if (file.type === 'file' && (path || (directory !== Directory.Documents && /^letterscan-.*\.(pdf|json)$/i.test(file.name)))) {
+      } else if (file.type === 'file' && (path || (directory !== Directory.Documents && /^letterscan-.*\.(pdf|json|ics)$/i.test(file.name)))) {
         await Filesystem.deleteFile({ directory, path: path ? path + '/' + file.name : file.name });
       }
     }));
@@ -393,47 +438,127 @@ export async function addToCalendarNative(title: string, iso: string, notes: str
   } catch { return 'failed'; }
 }
 
-// Only suppress the duplicate from the other launch source, never ordinary repeated opens.
-export function launchFileGuard() {
-  const events = new Set<string>();
-  let launchUrl: string | undefined;
-  let until = Infinity;
-  return (url: string | undefined, source: 'launch' | 'event', now = Date.now()) => {
-    if (source === 'launch') {
-      until = now + 2000;
-      const duplicate = !!url && events.has(url);
-      launchUrl = duplicate ? undefined : url;
-      events.clear();
-      return !duplicate;
-    }
-    if (until === Infinity && url) events.add(url);
-    if (url && url === launchUrl && now <= until) { launchUrl = undefined; return false; }
-    return true;
+/** Decode in multiples of four so the binary string never grows to the full file size. */
+export function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
+  const encoded = data.replace(/\s/g, '');
+  const padding = encoded.endsWith('==') ? 2 : encoded.endsWith('=') ? 1 : 0;
+  const bytes = new Uint8Array(Math.floor((encoded.length - padding) * 3 / 4));
+  const chunk = 64 * 1024;
+  let offset = 0;
+  for (let i = 0; i < encoded.length; i += chunk) {
+    const bin = atob(encoded.slice(i, i + chunk));
+    for (let j = 0; j < bin.length; j++) bytes[offset++] = bin.charCodeAt(j);
+  }
+  return bytes;
+}
+
+export async function nativeHeicToJpeg(file: File): Promise<File | null> {
+  if (!isNative() || Capacitor.getPlatform() !== 'ios') return null;
+  const { VisionOCR, toBase64 } = await import('./vision');
+  const { jpeg } = await VisionOCR.decodeImage({ image: await toBase64(file) });
+  if (!jpeg) return null;
+  return new File([decodeBase64(jpeg)], file.name.replace(/\.[^.]*$/, '') + '.jpg',
+    { type: 'image/jpeg', lastModified: file.lastModified });
+}
+
+/** Never auto-advance over a card. Opening on request is safe only after edits are saved. */
+export function importAvailability(state: {
+  entitlementReady: boolean; foreground: boolean; locked: boolean; scanning: boolean; saving: boolean;
+  current: { saved: boolean } | null; paused: boolean;
+}) {
+  const ready = state.entitlementReady && state.foreground && !state.locked && !state.scanning && !state.saving;
+  return {
+    ready,
+    automatic: ready && !state.current && !state.paused,
+    next: ready && (!state.current || state.current.saved),
   };
 }
 
-/** Open-in supplies a file URL, usually an app-owned copy in Documents/Inbox. */
-let launchChecked = false;
-export async function listenOpenFile(onFile: (f: File) => void) {
+export interface IncomingDocument {
+  read(): Promise<File>;
+  dismiss?(): Promise<void>;
+}
+interface Delivery { token: string; url: string }
+const OpenIn = registerPlugin<{
+  pending(): Promise<{ files: Delivery[] }>;
+  acknowledge(opts: { token: string }): Promise<void>;
+  clear(): Promise<void>;
+}>('OpenIn');
+
+export const OPEN_FILE_LIMIT = 35 * 1024 * 1024;
+export class OpenFileTooLarge extends Error {}
+const CONSUMED = 'letterscan.opened.v1';
+function consumedTokens(): string[] {
+  try { return JSON.parse(localStorage.getItem(CONSUMED) ?? '[]'); }
+  catch { return []; }
+}
+
+// Store opaque launch IDs only. No file names or document paths in persistent storage.
+async function acknowledge(token: string) {
+  try { localStorage.setItem(CONSUMED, JSON.stringify([...consumedTokens().slice(-63), token])); }
+  catch { /* native acknowledgement is sufficient when storage is unavailable */ }
+  await OpenIn.acknowledge({ token });
+}
+
+export async function listenOpenFile(onFile: (item: IncomingDocument) => void, onError: (e: unknown) => void) {
   if (!isNative()) return;
   const [{ App }, { Filesystem }] = await Promise.all([import('@capacitor/app'), import('@capacitor/filesystem')]);
-  const accept = launchChecked ? undefined : launchFileGuard();
-  const open = async (url: string | undefined) => {
+  const seen = new Set<string>();
+  let active = true;
+  const refresh = async () => {
     const revision = importRevision;
-    if (!url || !/^file:/i.test(url)) return;
-    try {
-      const res = await Filesystem.readFile({ path: url });
-      const name = decodeURIComponent(url.split('/').pop() || 'document');
-      const type = /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : /\.(heic|heif)$/i.test(name) ? 'image/heic' : 'image/jpeg';
-      const blob = typeof res.data === 'string' ? new Blob([Uint8Array.from(atob(res.data.replace(/\s/g, '')), (c) => c.charCodeAt(0))], { type }) : res.data;
-      if (revision === importRevision) onFile(new File([blob], name, { type }));
-    } catch { console.warn('[open-in] could not read file'); }
+    const { files } = await OpenIn.pending();
+    if (!active || revision !== importRevision) return;
+    const consumed = new Set(consumedTokens());
+    for (const { token, url } of files) {
+      if (seen.has(token) || !/^file:/i.test(url)) continue;
+      seen.add(token);
+      if (consumed.has(token)) {
+        void OpenIn.acknowledge({ token }).catch(onError);
+        continue;
+      }
+      // Queue lightweight handles. Only the active document crosses the bridge.
+      let transferred: File | undefined;
+      onFile({
+        dismiss: () => transferred ? Promise.resolve() : acknowledge(token),
+        read: () => readSerially(async () => {
+          if (transferred) return transferred;
+          const { size } = await Filesystem.stat({ path: url });
+          if (!Number.isFinite(size) || size <= 0) throw new Error('Cannot read file size');
+          if (size > OPEN_FILE_LIMIT) throw new OpenFileTooLarge('File exceeds 35 MB');
+          const name = decodeURIComponent(new URL(url).pathname.split('/').pop() || 'document');
+          const type = /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png'
+            : /\.hei[cf]$/i.test(name) ? 'image/heic' : 'image/jpeg';
+          const { data } = await Filesystem.readFile({ path: url });
+          transferred = new File([typeof data === 'string' ? decodeBase64(data) : data], name, { type });
+          await acknowledge(token).catch(onError);
+          return transferred;
+        }),
+      });
+    }
   };
-  const listener = await App.addListener('appUrlOpen', (e) => { if (!accept || accept(e.url, 'event')) void open(e.url); });
-  if (!launchChecked) {
-    launchChecked = true;
-    const launch = await App.getLaunchUrl().catch(() => undefined);
-    if (accept?.(launch?.url, 'launch')) void open(launch?.url);
+  const listener = await App.addListener('appUrlOpen', () => { void refresh().catch(onError); });
+  await refresh().catch(onError);
+  return { remove() { active = false; return listener.remove(); } };
+}
+
+// Only newly scanned cards lack a Saved row from which the user can cancel alerts.
+// Track them before scheduling, including across a WebView restart during a permission prompt.
+const UNSAVED_OWNERS = 'letterscan.unsaved-reminders.v1';
+function unsavedOwners(): string[] {
+  return JSON.parse(localStorage.getItem(UNSAVED_OWNERS) ?? '[]');
+}
+export function trackUnsavedReminders(id: string) {
+  const owners = unsavedOwners();
+  if (!owners.includes(id)) localStorage.setItem(UNSAVED_OWNERS, JSON.stringify([...owners, id]));
+}
+
+export async function cleanupUnsavedReminders(openId: string | undefined, isSaved: (id: string) => Promise<boolean>) {
+  for (const id of unsavedOwners()) {
+    if (id === openId) continue;
+    if (!await isSaved(id)) await cancelCardReminders(id);
+    const remaining = unsavedOwners().filter(owner => owner !== id);
+    if (remaining.length) localStorage.setItem(UNSAVED_OWNERS, JSON.stringify(remaining));
+    else localStorage.removeItem(UNSAVED_OWNERS);
   }
-  return listener;
 }

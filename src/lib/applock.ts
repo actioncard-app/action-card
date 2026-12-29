@@ -15,7 +15,12 @@ export interface AppLockConfig {
   lockOnBackground: boolean;
 }
 
-const KEY = 'letterscan.applock.v1';
+export const APP_LOCK_KEY = 'letterscan.applock.v1';
+
+export function pinChanged(previous: AppLockConfig, next: AppLockConfig): boolean {
+  return next.enabled && (!previous.enabled || previous.hash !== next.hash || previous.salt !== next.salt
+    || previous.digits !== next.digits || !!previous.unreadable !== !!next.unreadable);
+}
 const GRACE_MS = 5_000;
 
 const defaultStore = (): Store | null => {
@@ -34,7 +39,7 @@ export const EMPTY_APPLOCK: AppLockConfig = {
 export function loadAppLock(s: Store | null = defaultStore()): AppLockConfig {
   try {
     if (!s) throw new Error();
-    const raw = s.getItem(KEY);
+    const raw = s.getItem(APP_LOCK_KEY);
     if (raw === null) return { ...EMPTY_APPLOCK };
     const v = JSON.parse(raw);
     if (typeof v.enabled !== 'boolean' || ![4, 6].includes(v.digits)
@@ -54,7 +59,7 @@ export function loadAppLock(s: Store | null = defaultStore()): AppLockConfig {
 
 export function saveAppLock(cfg: AppLockConfig, s: Store | null = defaultStore()): void {
   if (!s || cfg.unreadable) throw new Error('Lock storage unavailable');
-  s.setItem(KEY, JSON.stringify(cfg));
+  s.setItem(APP_LOCK_KEY, JSON.stringify(cfg));
 }
 
 export function isValidPasscode(code: string, digits?: 4 | 6): boolean {

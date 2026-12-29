@@ -1,4 +1,4 @@
-import { entitlementExpiry, offersFreeTrial, PRO_PRODUCT_ID } from '../src/lib/pro';
+import { purchaseFailure, entitlementExpiry, offersFreeTrial, PRO_PRODUCT_ID } from '../src/lib/pro';
 import { canReadReply } from '../src/lib/saved';
 import { UI_LANGS } from '../src/lib/types';
 import { tv11 } from '../src/lib/v11-copy';
@@ -6,7 +6,7 @@ import { cardToPdf, cardsToPdf, needsUnicode } from '../src/lib/pdf';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { Capacitor } from '@capacitor/core';
-import { enableAppLock, loadAppLock, resetForgottenPin } from '../src/lib/applock';
+import { pinChanged, EMPTY_APPLOCK, enableAppLock, loadAppLock, resetForgottenPin } from '../src/lib/applock';
 import { linesToText } from '../src/lib/vision';
 import { cleanOcr } from '../src/lib/extract/normalize';
 import { LANG_SAMPLES } from '../src/lib/lang-samples';
@@ -50,6 +50,10 @@ Object.defineProperty(globalThis, 'localStorage', { value: {
   removeItem: (key: string) => records.delete(key),
 } });
 const lock = await enableAppLock('5284');
+assert.ok(pinChanged(EMPTY_APPLOCK, lock));
+assert.ok(pinChanged(lock, { ...lock, hash: 'changed' }));
+assert.ok(!pinChanged(lock, { ...lock, failures: 2 }));
+assert.ok(!pinChanged(lock, EMPTY_APPLOCK));
 await assert.rejects(resetForgottenPin(async () => { throw new Error('transaction aborted'); }), /transaction aborted/);
 assert.equal(loadAppLock().enabled, true);
 assert.equal(loadAppLock().hash, lock.hash);
@@ -107,7 +111,7 @@ assert.equal((await speak('Private letter', 'de-DE')).result, 'no-voice');
 assert.equal(utterance, undefined);
 
 const { deliverFile, exportMessage } = await import('../src/lib/backup');
-const { shareCancelled, launchFileGuard, setNotifDriverForTests, scheduleFollowUpReminder,
+const { shareCancelled, setNotifDriverForTests, scheduleFollowUpReminder,
   cancelFollowUpReminder, backfillReminders, cancelAllReminders } = await import('../src/lib/native');
 assert.equal(shareCancelled(new Error('Share canceled')), true);
 assert.equal(shareCancelled(new Error('Error sharing item')), false);
@@ -125,7 +129,7 @@ Object.assign(Capacitor, {
     if (method === 'deleteFile') removed.push(opts.directory + '/' + opts.path);
     if (method === 'readdir') {
       if (opts.directory === 'DOCUMENTS' && !opts.path) return { files: [{ name: 'Inbox', type: 'directory' }] };
-      const names = opts.path ? ['private.jpg'] : ['other.dat', 'LetterScan-cards-2026-01-01.pdf'];
+      const names = opts.path ? ['private.jpg'] : ['other.dat', 'other.ics', 'letterscan-private.ics.bak', 'letterscan-renewal.ics', 'LetterScan-cards-2026-01-01.pdf'];
       return { files: names.map(name => ({ name, type: 'file' })) };
     }
   },
@@ -138,19 +142,11 @@ assert.deepEqual(removed, Array(2).fill('CACHE/LetterScan-backup-test.json'));
 const { clearDocumentCopies } = await import('../src/lib/native');
 await clearDocumentCopies();
 assert.deepEqual(removed.slice(2).sort(), [
-  'CACHE/LetterScan-cards-2026-01-01.pdf', 'DOCUMENTS/Inbox/private.jpg', 'TEMPORARY/LetterScan-cards-2026-01-01.pdf',
+  'CACHE/LetterScan-cards-2026-01-01.pdf', 'CACHE/letterscan-renewal.ics', 'DOCUMENTS/Inbox/private.jpg', 'TEMPORARY/LetterScan-cards-2026-01-01.pdf', 'TEMPORARY/letterscan-renewal.ics',
 ]);
 Object.assign(Capacitor, { isNativePlatform: () => false });
 assert.equal(exportMessage('shared', 'Backup created'), 'Backup created');
 assert.match(readFileSync('public/privacy.html', 'utf8'), /iPhone app contacts GitHub.*optional natural voices/);
-
-for (const first of ['event', 'launch'] as const) {
-  const accept = launchFileGuard();
-  const url = 'file:///Documents/Inbox/letter.pdf';
-  assert.ok(accept(url, first, 0));
-  assert.ok(!accept(url, first === 'event' ? 'launch' : 'event', 10));
-  assert.ok(accept(url, 'event', 3000));
-}
 
 type Driver = import('../src/lib/native').NotifDriver;
 type Alert = Parameters<Driver['schedule']>[0]['notifications'][number];
@@ -266,6 +262,23 @@ const stale = { id: original.id, createdAt: original.createdAt, card: original, 
 assert.throws(() => mergeSavedUpdate(undefined, stale), /deleted/);
 const savedPhotos = { ...stale, photo: new Blob(['first']), morePhotos: [new Blob(['second'])] };
 const restored = mergeSavedUpdate(savedPhotos, stale);
+assert.equal(restored.revision, 1);
+const thirdPage = mergeSavedUpdate(restored, {
+  ...restored, morePhotos: [...restored.morePhotos!, new Blob(['third'])], card: { ...original, title: 'Updated' },
+});
+assert.equal(thirdPage.revision, 2);
+assert.throws(() => mergeSavedUpdate(thirdPage, { ...restored, card: { ...original, status: 'paid' } }), /changed/);
+assert.throws(() => mergeSavedUpdate(thirdPage, stale), /changed/);
+assert.equal(thirdPage.morePhotos!.length, 2);
+assert.equal(thirdPage.card.title, 'Updated');
+const { afterSave } = await import('../src/lib/session');
+const submitted = { ...stale, saved: false, revision: 1 };
+const edited = { ...submitted, card: { ...original, title: 'New edit' }, morePhotos: [new Blob(['extra'])] };
+assert.deepEqual(afterSave(edited, submitted, submitted, 2), { ...edited, revision: 2, existing: true });
+assert.equal(afterSave(submitted, submitted, submitted, 2)?.saved, true);
+const newer = { ...edited, revision: 3 };
+assert.equal(afterSave(newer, submitted, submitted, 2), newer);
+assert.equal(afterSave(null, submitted, submitted, 2), null);
 assert.equal(restored.photo, savedPhotos.photo);
 assert.deepEqual(restored.morePhotos, savedPhotos.morePhotos);
 
@@ -376,6 +389,19 @@ assert.equal(entitlementExpiry([activePro], nowMs), nowMs + 1000);
 assert.equal(entitlementExpiry([activePro], nowMs + 1000), 0);
 assert.equal(entitlementExpiry([{ ...activePro, revocationDate: new Date(nowMs).toISOString() }], nowMs), 0);
 assert.equal(entitlementExpiry([], nowMs), 0);
+const dayMs = 86_400_000;
+const grace = { ...activePro, subscriptionState: 'inGracePeriod', isActive: false, expirationDate: new Date(nowMs - dayMs).toISOString() };
+assert.equal(entitlementExpiry([grace], nowMs), nowMs + 15 * dayMs);
+assert.equal(entitlementExpiry([grace], nowMs + 15 * dayMs), 0);
+assert.equal(entitlementExpiry([{ ...grace, gracePeriodExpirationDate: new Date(nowMs + 42).toISOString() }], nowMs), nowMs + 42);
+assert.equal(entitlementExpiry([{ ...grace, gracePeriodExpirationDate: new Date(nowMs - 42).toISOString() }], nowMs), 0);
+assert.equal(entitlementExpiry([{ ...grace, revocationDate: grace.expirationDate }], nowMs), 0);
+assert.equal(entitlementExpiry([{ ...grace, subscriptionState: 'expired' }], nowMs), 0);
+assert.equal(entitlementExpiry([{ ...grace, subscriptionState: 'inBillingRetryPeriod' }], nowMs), 0);
+assert.equal(purchaseFailure(new Error('Transaction pending')), 'pending');
+assert.equal(purchaseFailure('PENDING APPROVAL'), 'pending');
+assert.equal(purchaseFailure('User cancelled'), 'cancelled');
+assert.equal(purchaseFailure('Unknown error'), 'unavailable');
 for (const introEligibility of [undefined, 0, 1, 2]) {
   assert.equal(offersFreeTrial({ introductoryPrice: { price: 0 }, introEligibility }), introEligibility === 2);
 }
@@ -385,6 +411,7 @@ const savedFree = JSON.parse(JSON.stringify(letter)) as typeof letter;
 assert.ok(savedFree.reply.docText);
 assert.equal(canReadReply(savedFree, true), false);
 assert.equal(canReadReply(savedFree, false), true);
+assert.equal(canReadReply({ ...savedFree, status: 'waiting', followUpIso: '2030-01-01' }, true), false);
 assert.equal(canReadReply({ ...savedFree, reply: { ...savedFree.reply, edited: true } }, true), true);
 
 assert.equal(UI_LANGS.length, 18);
@@ -420,6 +447,25 @@ const canvas = {
   }),
 };
 Object.assign(globalThis, { document: { createElement: () => canvas } });
+const { jsPDF } = await import('jspdf');
+// Inspect the actual coordinates supplied to jsPDF, including the PNG rectangles.
+for (const snippet of ['Wide source description '.repeat(12), '資料'.repeat(100)]) {
+  const doc = new jsPDF();
+  const rightEdges: number[] = [];
+  let bottom = 0;
+  doc.addImage = ((_: string, format: string, x: number, y: number, w: number, h: number) => {
+    if (format === 'JPEG') { assert.equal(x, 154); bottom = y + h; }
+    else if (y < bottom) rightEdges.push(x + w);
+    return doc;
+  }) as typeof doc.addImage;
+  const text = doc.text.bind(doc);
+  doc.text = ((line: string, x: number, y: number) => {
+    if (line.includes('source description') && y < bottom) rightEdges.push(x + doc.getTextWidth(line));
+    return text(line, x, y);
+  }) as typeof doc.text;
+  cardToPdf({ ...letter, docType: { ...letter.docType, snippet } }, 'thumb', 'en', [], doc);
+  assert.ok(rightEdges.length && Math.max(...rightEdges) < 154, String(rightEdges));
+}
 const rendered = cardToPdf(sampleCard).output();
 assert.match(rendered, /\/Subtype \/Image/);
 assert.ok(rendered.includes('Vector text'));
@@ -431,10 +477,18 @@ cardsToPdf([], 'en', new Date(), [{
   notes: 'موعد', expiryDate: '2028-01-01', actByDate: '2027-12-01', status: 'active', reminderDays: [],
 }]).output();
 assert.deepEqual(drawn.map(([line]) => line), ['护照', 'Б123', 'موعد']);
+Object.assign(globalThis, { document: { createElement: () => ({ getContext: () => null }) } });
+assert.throws(() => cardToPdf(sampleCard), /Unicode.*2D canvas/);
 Reflect.deleteProperty(globalThis, 'document');
 assert.equal(letter.deadline.value, '2027-03-15');
 const received = addPage(applyReceived(letter, '2027-03-05', 'FR'), extra, 'en');
 assert.equal(received.deadline.value, '2027-03-19');
+for (const card of [received, deemedReceipt]) {
+  const output = cardToPdf(card).output();
+  assert.ok(output.includes('Receipt date you entered'));
+  assert.ok(!output.includes('Start date in the document'));
+}
+assert.ok(cardToPdf(letter).output().includes('Start date in the document'));
 assert.equal(received.deadline.calc?.base?.iso, '2027-03-05');
 assert.equal(received.deadline.calc?.resultIso, received.deadline.value);
 const usBill = scan('Pay $75.00 by 04/05/2027');
