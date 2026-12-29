@@ -24,8 +24,9 @@ export default function CaptureScreen({ settings, onSettings, onFile, error, onL
   // click, which bubbles up to the label, is let through)
   const lastOpen = useRef(0);
   // an error (unreadable file, picture that won't open) is shown right under the buttons and scrolled into view
+  const [sampleErr, setSampleErr] = useState<string | null>(null);
   const errRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (error) errRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [error]);
+  useEffect(() => { if (error || sampleErr) errRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [error, sampleErr]);
   const blocked = (e: React.MouseEvent) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return false;
     if (left === 0) { e.preventDefault(); onLimit?.(); return true; }
@@ -35,11 +36,10 @@ export default function CaptureScreen({ settings, onSettings, onFile, error, onL
     return false;
   };
   const [intro, setIntro] = useState(() => !introSeen());
-  const [sampleErr, setSampleErr] = useState<string | null>(null);
   const close = () => { setIntroSeen(true); setIntro(false); };
   const trySample = async () => {
     setSampleErr(null);
-    try { const f = await makeSampleFile(); close(); onFile(f, true); } catch (e) { setSampleErr(t('sample_err', { msg: (e as Error).message })); }
+    try { const f = await makeSampleFile(); close(); onFile(f, true); } catch (e) { setSampleErr(t('sample_err', { msg: (e as Error)?.message ?? String(e) })); }
   };
   // iOS app: native camera / photo library instead of the web file picker
   const native = (e: React.MouseEvent, from: 'camera') => {

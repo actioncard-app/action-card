@@ -265,8 +265,7 @@ export async function tryBiometricUnlock(reason: string): Promise<boolean> {
 }
 
 export async function nativeShareText(title: string, text: string): Promise<'shared' | 'failed'> {
-  const { Share } = await import('@capacitor/share');
-  try { await Share.share({ title, text, dialogTitle: title }); return 'shared'; } catch { return 'failed'; }
+  try { const { Share } = await import('@capacitor/share'); await Share.share({ title, text, dialogTitle: title }); return 'shared'; } catch { return 'failed'; }
 }
 
 /** Save the PDF in the app's cache folder and open the iOS share sheet (Save to Files, Mail, Print...). */
@@ -318,7 +317,7 @@ export async function listenOpenFile(onFile: (f: File) => void) {
       const res = await Filesystem.readFile({ path: url });
       const name = decodeURIComponent(url.split('/').pop() || 'document');
       const type = /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : /\.(heic|heif)$/i.test(name) ? 'image/heic' : 'image/jpeg';
-      const blob = typeof res.data === 'string' ? new Blob([Uint8Array.from(atob(res.data), (c) => c.charCodeAt(0))], { type }) : res.data;
+      const blob = typeof res.data === 'string' ? new Blob([Uint8Array.from(atob(res.data.replace(/\s/g, '')), (c) => c.charCodeAt(0))], { type }) : res.data;
       onFile(new File([blob], name, { type }));
     } catch (e) { console.warn('[open-in] could not read', url, e); }
   };

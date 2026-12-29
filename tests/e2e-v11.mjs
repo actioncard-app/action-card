@@ -256,7 +256,7 @@ try {
   // ---- Human Tester v1.1 QA polish ----
   await page.setViewportSize({ width: 390, height: 844 });
   await click('tab-settings');
-  assert.match(await page.locator('main').innerText(), /LetterScan 1\.1/);
+  assert.match(await page.locator('main').innerText(), /LetterScan 1\.2/);
   assert.doesNotMatch(await page.locator('main').innerText(), /LetterScan 1\.0/);
   await click('applock-setup-btn');
   assert.equal((await id('applock-save-btn').innerText()).trim(), 'Save passcode');
@@ -266,7 +266,7 @@ try {
   await page.getByText('Your new passcode must be 4 digits.').waitFor();
   await page.locator('[data-testid=applock-setup-form]').getByRole('button', { name: 'Cancel' }).click();
   await visible('applock-setup-btn');
-  console.log('PASS About 1.1, passcode button label and short-passcode message');
+  console.log('PASS About 1.2, passcode button label and short-passcode message');
 
   await setup();
   await click('applock-now-btn');

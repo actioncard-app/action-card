@@ -283,7 +283,7 @@ export default function HistoryScreen({ onOpen, userLanguage }: { onOpen: (c: Sa
                       <li key={s.id} className="hist-item" data-testid="history-item">
                         {selecting && <input type="checkbox" className="hist-check" checked={sel.has(s.id)} onChange={() => toggle(s.id)} aria-label={heading} data-testid="select-card" />}
                         <button className="hist-open" onClick={() => onOpen(s)}>
-                          <img src={s.thumbnail} alt="" />
+                          {s.thumbnail ? <img src={s.thumbnail} alt="" /> : null}
                           <div className="hist-body">
                             <div className="hist-title-row">
                               <span className="hist-type">{heading}</span>

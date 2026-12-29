@@ -144,13 +144,17 @@ export default function App() {
   /** OCR one photo: thumbnail, downscaled photo for the card, and the text. */
   async function readPhoto(file: File, lang: ReadLang | 'auto') {
     const bmp = await loadBitmap(file);
-    const thumb = drawScaled(bmp, 360).toDataURL('image/jpeg', 0.7);
-    const photo = await canvasToBlob(drawScaled(bmp, 1600), 'image/jpeg', 0.82);
-    const { runOcr } = await loadOcr();
-    const ocr = await runOcr(file, lang, setProgress);
-    // a payment QR code on the letter (GiroCode / Swiss QR-bill) is read on the phone too
-    const qr = coreLimited(proOwned) ? null : await import('./lib/payqr').then((m) => m.decodeQrFromImage(bmp)).catch(() => null);
-    return { thumb, photo, ocr, qr };
+    try {
+      const thumb = drawScaled(bmp, 360).toDataURL('image/jpeg', 0.7);
+      const photo = await canvasToBlob(drawScaled(bmp, 1600), 'image/jpeg', 0.82);
+      const { runOcr } = await loadOcr();
+      const ocr = await runOcr(file, lang, setProgress);
+      // a payment QR code on the letter (GiroCode / Swiss QR-bill) is read on the phone too
+      const qr = coreLimited(proOwned) ? null : await import('./lib/payqr').then((m) => m.decodeQrFromImage(bmp)).catch(() => null);
+      return { thumb, photo, ocr, qr };
+    } finally {
+      if ('close' in bmp) bmp.close();
+    }
   }
 
   /** Optional AI step + notes (low OCR quality, no text, AI fallbacks). */
@@ -172,7 +176,7 @@ export default function App() {
           if (send) card = await extractWithAi(card, settings.xaiKey, settings.xaiModel, undefined, red);
           else card = { ...card, modeNote: t('note_ai_not_sent') };
         } catch (e) {
-          card = { ...card, modeNote: t('note_ai_failed', { msg: (e as Error).message }) };
+          card = { ...card, modeNote: t('note_ai_failed', { msg: (e as Error)?.message ?? String(e) }) };
         }
       }
     }
@@ -221,8 +225,12 @@ export default function App() {
         setPreview(url); setPageNo(i + 1);
         try {
           const bmp = await loadBitmap(p.image);
-          if (i === 0) thumb = drawScaled(bmp, 360).toDataURL('image/jpeg', 0.7);
-          photos.push(await canvasToBlob(drawScaled(bmp, 1600), 'image/jpeg', 0.82));
+          try {
+            if (i === 0) thumb = drawScaled(bmp, 360).toDataURL('image/jpeg', 0.7);
+            photos.push(await canvasToBlob(drawScaled(bmp, 1600), 'image/jpeg', 0.82));
+          } finally {
+            if ('close' in bmp) bmp.close();
+          }
           if (p.text) texts.push({ text: p.text, confidence: 100 }); // digital PDF: exact text, no OCR needed
           else {
             const { runOcr } = await loadOcr();
@@ -243,7 +251,8 @@ export default function App() {
       if (!sample && limited && shouldCountScan(card.ocrText)) countScan();
     } catch (e) {
       console.error(e);
-      setError(isOcrLoadError(e) ? t('err_ocr_load', { msg: (e as Error).message }) : t('err_pdf', { msg: (e as Error).message }));
+      const msg = (e as Error)?.message ?? String(e);
+      setError(isOcrLoadError(e) ? t('err_ocr_load', { msg }) : t('err_pdf', { msg }));
     } finally {
       setProgress(null);
       setPreview(null);
@@ -321,7 +330,8 @@ export default function App() {
 
   async function clearData() {
     await writes.current;
-    await cancelAllReminders();
+    // Never let a notification-plugin error block deleting the user's saved cards/photos or resetting a forgotten PIN.
+    try { await cancelAllReminders(); } catch (e) { console.warn('[clearData] could not cancel reminders', e); }
     clearRenewals();
     await clearAll();
     dataRevision.current++;
@@ -362,9 +372,9 @@ export default function App() {
   const closeCard = () => { if (history.state?.lsCard) history.back(); else closeCardNow(); };
 
   if (locked) return <LockScreen config={lockCfg} userLanguage={ul} onUnlock={() => setLocked(false)} onReset={async () => {
-    await clearData();
-    if ('caches' in window) await caches.delete('share-target');
-    localStorage.removeItem('actioncard.settings.v1');
+    try { await clearData(); } catch (e) { console.warn('[reset] clearData failed', e); }
+    if ('caches' in window) await caches.delete('share-target').catch(() => {});
+    try { localStorage.removeItem('actioncard.settings.v1'); } catch { /* ignore */ }
     disableAppLock();
     location.reload();
   }} />;

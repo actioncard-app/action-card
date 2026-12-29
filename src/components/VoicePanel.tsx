@@ -100,7 +100,7 @@ export function VoicePanel({ settings, onChange }: { settings: Settings; onChang
           </button>
         )}
         {useNatural && natural?.installed && baseLang(lang) !== 'en' && (
-          <button className="btn small secondary" onClick={async () => { await removePack(lang); refresh(); }} data-testid="voice-remove">{t('voice_remove')}</button>
+          <button className="btn small secondary" onClick={async () => { try { await removePack(lang); refresh(); } catch (e) { setMsg((e as Error)?.message ?? String(e)); } }} data-testid="voice-remove">{t('voice_remove')}</button>
         )}
       </div>
       {limited && isNative() && <p className="small muted" data-testid="voice-pro"><span className="pill pro-pill">Pro</span> {t('pro_f_voices')}: {t('core_pro_only')}</p>}

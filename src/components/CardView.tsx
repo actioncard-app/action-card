@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
 import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
 import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
@@ -75,8 +75,12 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   const [camErr, setCamErr] = useState<string | null>(null); // native camera failed while adding a page
   const [remind, setRemind] = useState<string | null>(null);
   const [askFollowUp, setAskFollowUp] = useState(false);
-  // one object URL per page photo (page 1 = photo, then morePhotos)
-  const [photoUrls] = useState(() => [photo, ...(morePhotos ?? [])].filter((b): b is Blob => !!b).map((b) => URL.createObjectURL(b)));
+  // one object URL per page photo (page 1 = photo, then morePhotos); revoked on change/unmount so iOS WKWebView does not leak blobs
+  const photoUrls = useMemo(
+    () => [photo, ...(morePhotos ?? [])].filter((b): b is Blob => !!b).map((b) => URL.createObjectURL(b)),
+    [photo, morePhotos],
+  );
+  useEffect(() => () => { photoUrls.forEach((u) => URL.revokeObjectURL(u)); }, [photoUrls]);
   // data URLs of every page for the PDF, prepared in advance so the PDF tap keeps its user gesture on iOS
   const [pdfPhotos, setPdfPhotos] = useState<string[]>([]);
   useEffect(() => {
@@ -167,7 +171,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
   return (
     <article className="card screen" data-testid="action-card" data-mode={card.mode}>
       <header className="card-top">
-        {!card.manual && <button className="thumb" onClick={() => setShowPhoto(!showPhoto)} aria-label={t('show_photo')}>
+        {!card.manual && thumbnail && <button className="thumb" onClick={() => setShowPhoto(!showPhoto)} aria-label={t('show_photo')}>
           <img src={thumbnail} alt={t('original_doc')} />
         </button>}
         <div className="card-head">
@@ -447,7 +451,7 @@ export default function CardView({ current, onChange, onSteps, onSave, onNew, on
 
       <div className="actions action-bar">
         <button className="btn primary" disabled={saved || busy || working} onClick={async () => { setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
-        <button className="btn secondary" onClick={proOnly(async () => (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), pdfPhotos))} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
+        <button className="btn secondary" disabled={busy} onClick={proOnly(async () => { setBusy(true); setSaveError(null); try { await (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), pdfPhotos); } catch (e) { setSaveError(t('err_pdf', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } })} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
         <button className="btn ghost" onClick={onNew} data-testid="new-btn"><IconPlus size={18} /> {t('new_scan')}</button>
       </div>
       {saveError && <div className="alert error" role="alert" data-testid="save-error">{saveError}</div>}

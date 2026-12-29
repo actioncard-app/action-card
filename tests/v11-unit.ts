@@ -507,7 +507,8 @@ async function main() {
     const readable = extractRules('Sehr geehrte Damen und Herren, bitte zahlen Sie 87,45 EUR bis zum 25.12.2026.', { userLanguage: 'en' });
     ok('Readable scan has no hard-to-read banner', shouldCountScan(readable.ocrText) && !view(readable, false).includes('hard-to-read'));
     ok('New v1.1 copy in English', tv11('en', 'title_required') === 'Enter a title.' && tv11('en', 'lock_save_passcode') === 'Save passcode' && tv11('en', 'lock_wait', { n: 5 }) === 'Try again in 5s' && /4/.test(tv11('en', 'lock_setup_short', { n: 4 })));
-    ok('About shows LetterScan 1.1', makeT('en')('about_1_app').startsWith('LetterScan 1.1') && makeT('de')('about_1_app').startsWith('LetterScan 1.1'));
+    ok('About shows LetterScan 1.2', makeT('en')('about_1_app').startsWith('LetterScan 1.2') && makeT('de')('about_1_app').startsWith('LetterScan 1.2'));
+    ok('CardView with empty thumbnail emits no src=""', !view(readable, false).includes('src=""'));
   }
 
 
