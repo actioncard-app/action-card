@@ -1,10 +1,11 @@
+import { useUpdateBlocker } from '../lib/update';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
 import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
-import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES, cardLang } from '../lib/types';
+import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES } from '../lib/types';
 import { DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatDateShort, formatMoney, formatAmount, typeLabelUi } from '../lib/templates';
 import { selectDeadline } from '../lib/extract/dates';
-import { calcText } from '../lib/extract/relative';
+import { calcAnchor, calcText, calcWarning } from '../lib/extract/relative';
 import { daysUntil, regenerateActions, statedAmount } from '../lib/extract';
 // jsPDF (~350 KB) is split into its own chunk: fetched when a card is shown (precached by the service worker for offline).
 const loadPdf = () => import('../lib/pdf');
@@ -73,6 +74,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
   const [working, setWorking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const pageInput = useRef<HTMLInputElement>(null);
   const [camErr, setCamErr] = useState<string | null>(null); // native camera failed while adding a page
   const [remind, setRemind] = useState<string | null>(null);
   const [askFollowUp, setAskFollowUp] = useState(false);
@@ -98,6 +100,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
   useEffect(() => { loadPdf().catch(() => {}); }, []);
 
   const done = isCardDone(card);
+  const showFollowUp = !done && !card.followUpDismissed && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso));
   const workflow = async (next: ActionCard) => {
     if (working) return false;
     setWorking(true);
@@ -110,14 +113,14 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
   const edit = (patch: Partial<ActionCard>) => onChange(regenerateActions({ ...card, ...patch }));
   const setStatus = (status: CardStatus) => {
     setAskFollowUp(false);
-    void workflow({ ...card, status });
+    void workflow({ ...card, status, followUpDismissed: status === cardStatus(card) && card.followUpDismissed });
   };
   const pickGoal = (goal: ReplyGoal) => {
     if (card.reply.edited && !confirm(tv11(ul, 'replace_reply'))) return;
     void workflow({ ...card, replyGoal: goal, reply: buildGoalReply({ ...card, reply: { ...card.reply, docLang: card.docLanguage.value ?? L } }, goal, L) });
   };
   const markReplied = async () => {
-    if (await workflow({ ...card, status: 'replied', repliedAt: Date.now() })) setAskFollowUp(true);
+    if (await workflow({ ...card, status: 'replied', repliedAt: Date.now(), followUpDismissed: false })) setAskFollowUp(true);
   };
   // The pre-schedule save can advance the IndexedDB revision while iOS is asking permission.
   const latest = useRef({ card, workflow });
@@ -155,7 +158,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
   };
   const setFollowUp = async (days: number | null) => {
     const iso = days ? followUpDateIso(days) : null;
-    if (!await workflow({ ...card, status: iso ? 'waiting' : 'replied', followUpIso: iso })) return;
+    if (!await workflow({ ...card, status: iso ? 'waiting' : 'replied', followUpIso: iso, followUpDismissed: days === null })) return;
     setAskFollowUp(false);
     if (!iso) return;
     try { if (onTrackReminder?.() === false) return; }
@@ -265,10 +268,21 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
             </button>
           ))}
           {onAddPage && (
-            <label className="btn small secondary add-page" data-testid="add-page-btn" data-pro={limited ? '1' : undefined} onClick={(e) => { if (limited) { e.preventDefault(); setWall(true); return; } if (!isNative()) return; e.preventDefault(); nativePhoto('camera').then((f) => { if (f) { setCamErr(null); onAddPage(f); } }).catch((err) => setCamErr(cameraErrorText(err, t))); }}>
-              <input type="file" accept="image/*" hidden data-testid="add-page-input" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onAddPage(f); }} />
-              {limited ? <IconStar size={18} /> : <IconPlus size={18} />} {t('add_page')}{proPill}
-            </label>
+            <>
+              <input ref={pageInput} type="file" accept="image/*" hidden data-testid="add-page-input" onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) onAddPage(f);
+              }} />
+              <button type="button" className="btn small secondary add-page" data-testid="add-page-btn" data-pro={limited ? '1' : undefined}
+                onClick={proOnly(() => {
+                  if (!isNative()) return pageInput.current?.click();
+                  nativePhoto('camera').then(f => { if (f) { setCamErr(null); onAddPage(f); } })
+                    .catch(err => setCamErr(cameraErrorText(err, t)));
+                })}>
+                {limited ? <IconStar size={18} /> : <IconPlus size={18} />} {t('add_page')}{proPill}
+              </button>
+            </>
           )}
         </div>
         <p className="small muted">{nPages > 1 ? `${t('pages_n', { n: nPages })}. ${t('page_edited_note')}` : t('add_page_hint')}</p>
@@ -279,19 +293,19 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
       {card.modeNote && <div className="alert info" data-testid="mode-note">{card.modeNote}</div>}
 
       <FieldRow<string>
-        name="deadline" label={dlLabel} icon={<IconCalendar size={16} />} hero field={card.deadline} page={pg(card.deadline.snippet)} dataValue={card.deadline.value ?? ''}
+        name="deadline" label={dlLabel} icon={<IconCalendar size={16} />} hero field={card.deadline.calc ? { ...card.deadline, note: card.deadline.edited ? undefined : calcWarning(card.deadline.calc, t, card.deadline.note) } : card.deadline} page={pg(card.deadline.snippet)} dataValue={card.deadline.value ?? ''}
         display={card.deadline.value ? <>{formatDateShort(card.deadline.value, L)} {!done && <Days iso={card.deadline.value} />}</> : null}
         meaning={<Meaning card={card} snippet={card.deadline.snippet} testid="deadline" sentence={card.deadline.value ? t(card.deadline.kind === 'expiry' ? 'mean_expiry' : card.deadline.kind === 'appointment' ? 'mean_appointment' : 'mean_deadline', { date: formatDateShort(card.deadline.value, L) }) : null} />}
         onEdit={(v) => edit({ deadline: { ...card.deadline, value: v, edited: true } })}
         renderEditor={(done, cancel) => <SimpleEditor initial={card.deadline.value ?? ''} type="date" done={done} cancel={cancel} />}
-        missingDisplay={card.deadline.calc ? <span className="relative-unknown" data-testid="relative-unknown">{calcText(card.deadline.calc, (i) => formatDate(i, L))}</span> : undefined}
+        missingDisplay={card.deadline.calc ? <span className="relative-unknown" data-testid="relative-unknown">{calcText(card.deadline.calc, (i) => formatDate(i, ul), ul)}</span> : undefined}
         snippetOverride={card.deadline.calc && !card.deadline.edited ? (
           <div className="calc" data-testid="snippet-deadline">
             <blockquote className="snippet"><span className="snippet-label">{t('rule_in_doc')}</span> “{card.deadline.calc.ruleSnippet}”</blockquote>
             {!card.received && (card.deadline.calc.base
-              ? <blockquote className="snippet"><span className="snippet-label">{t('start_in_doc', { label: card.deadline.calc.base.label })}</span> “{card.deadline.calc.base.snippet}”</blockquote>
+              ? <blockquote className="snippet"><span className="snippet-label">{t('start_in_doc', { label: calcAnchor(card.deadline.calc, t) })}</span> “{card.deadline.calc.base.snippet}”</blockquote>
               : <p className="note">{t('no_start')}</p>)}
-            {card.deadline.calc.resultIso && <div className="math" data-testid="deadline-math">{t('calculation', { calc: calcText(card.deadline.calc, (i) => formatDate(i, L)) })}</div>}
+            {card.deadline.calc.resultIso && <div className="math" data-testid="deadline-math">{t('calculation', { calc: calcText(card.deadline.calc, (i) => formatDate(i, ul), ul) })}</div>}
           </div>
         ) : undefined}
         extra={<>{(card.otherDeadlines?.length ?? 0) > 0 && (
@@ -301,7 +315,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
               {card.otherDeadlines!.map((d, i) => (
                 <li key={i}>
                   {(d.iso || d.calc?.anchor === 'receipt') && <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline(d), received: undefined })}>{t('use')}</button>}
-                  <strong>{d.iso ? formatDate(d.iso, L) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, L))}` : ''}</span>
+                  <strong>{d.iso ? formatDate(d.iso, L) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, ul), ul)}` : ''}</span>
                 </li>
               ))}
             </ul>
@@ -387,7 +401,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
           </>
         )}
       </section>}
-      {((card.repliedAt || card.followUpIso) || (!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)))) && (
+      {(card.repliedAt || card.followUpIso || showFollowUp) && (
         <section className="reply" data-testid="followup-section">
           {(card.repliedAt || card.followUpIso) && (
             <p className="small muted" style={{ margin: '0' }} data-testid="replied-log">
@@ -395,7 +409,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
               {card.followUpIso ? ` · ${tv11(ul, 'followup_set', { date: formatDateShort(card.followUpIso, ul) })}` : ''}
             </p>
           )}
-          {!done && (askFollowUp || (cardStatus(card) === 'replied' && !card.followUpIso)) && (
+          {showFollowUp && (
             <div className="followup-box" data-testid="followup-box">
               <span className="small">{tv11(ul, 'followup_prompt')}</span>
               <div className="row-btns" style={{ marginTop: 6 }}>
@@ -470,8 +484,8 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
       <div className="disclaimer bottom" role="note"><IconAlert /> <span>{DISCLAIMER[L]}</span></div>
 
       <div className="actions action-bar">
-        <button className="btn primary" disabled={saved || busy || working} onClick={async () => { setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
-        <button className="btn secondary" disabled={busy} onClick={proOnly(async () => { setBusy(true); setSaveError(null); try { await (await loadPdf()).exportPdf(card, thumbnail, cardLang(ul), await preparePdfPhotos()); } catch (e) { setSaveError(t('err_pdf', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } })} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
+        <button className="btn primary" disabled={saved || working} aria-disabled={busy || undefined} onClick={async () => { if (busy) return; setBusy(true); setSaveError(null); try { await onSave(); tapFeedback(); } catch (e) { setSaveError(t('save_error', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } }} data-testid="save-btn">{saved ? <><IconCheck /> {t('saved')}</> : t('save_card')}</button>
+        <button className="btn secondary" disabled={busy} onClick={proOnly(async () => { setBusy(true); setSaveError(null); try { await (await loadPdf()).exportPdf(card, thumbnail, ul, await preparePdfPhotos()); } catch (e) { setSaveError(t('err_pdf', { msg: e instanceof Error ? e.message : String(e) })); } finally { setBusy(false); } })} data-testid="pdf-btn" aria-label={t('export_pdf')}>{limited ? <IconStar size={18} /> : <IconDownload size={18} />} {t('pdf')}</button>
         <button className="btn ghost" onClick={onNew} data-testid="new-btn"><IconPlus size={18} /> {t('new_scan')}</button>
       </div>
       {saveError && <div className="alert error" role="alert" data-testid="save-error">{saveError}</div>}
@@ -510,6 +524,7 @@ function MoneyEditor({ initial, done, cancel }: { initial: Money | null; done: (
 function EditableText({ value, onSave, className, testid }: { value: string; onSave: (t: string) => void; className: string; testid?: string }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  useUpdateBlocker(editing);
   const [v, setV] = useState(value);
   if (editing) {
     return (

@@ -60,7 +60,7 @@ try {
     await home(page);
     const ui = await page.evaluate(() => ({
       pickers: document.querySelectorAll('.capture-actions input[type=file]:not([capture])').length,
-      camera: !!document.querySelector('[data-testid=camera-btn] input[capture]'),
+      camera: !!document.querySelector('button[data-testid=camera-btn]') && !!document.querySelector('.capture-actions input[capture]'),
       oldPdfBtn: !!document.querySelector('[data-testid=pdf-open-btn], [data-testid=pdf-input]'),
       accept: document.querySelector('[data-testid=file-input]')?.getAttribute('accept') ?? '',
       label: document.querySelector('[data-testid=upload-btn]')?.textContent ?? '',

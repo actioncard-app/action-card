@@ -70,17 +70,20 @@ export default function App() {
   const [entitlementReady, setEntitlementReady] = useState(() => !PRO_ENABLED || !isNative());
   const currentRef = useRef(current);
   const lockedRef = useRef(locked);
-  useLayoutEffect(() => { currentRef.current = current; lockedRef.current = locked; }, [current, locked]);
+  const lockCfgRef = useRef(lockCfg);
+  useLayoutEffect(() => { currentRef.current = current; lockedRef.current = locked; lockCfgRef.current = lockCfg; }, [current, locked, lockCfg]);
   const [foreground, setForeground] = useState(typeof document === 'undefined' || !document.hidden);
   const [deferred, setDeferred] = useState(0);
   const hiddenAtRef = useRef<number | null>(null);
 
   useEffect(() => {
     const syncLock = () => {
+      const prev = lockCfgRef.current;
       const latest = loadAppLock();
+      lockCfgRef.current = latest;
       setLockCfg(latest);
       if (!latest.enabled) setLocked(false);
-      else if (pinChanged(lockCfg, latest)) setLocked(true);
+      else if (pinChanged(prev, latest)) setLocked(true);
       return latest;
     };
     const onStorage = (event: StorageEvent) => {
@@ -105,7 +108,7 @@ export default function App() {
       window.removeEventListener('storage', onStorage);
       if (subscription) void subscription.then(handle => handle.remove());
     };
-  }, [lockCfg]);
+  }, []);
 
   useEffect(() => {
     const up = () => setOnline(navigator.onLine);
@@ -149,7 +152,7 @@ export default function App() {
   useLayoutEffect(() => {
     let active = true;
     setBusyCheck(() => true);
-    if (!progress && !incoming.length) {
+    if (!progress && !incoming.length && !saving) {
       void rememberCurrent(current).then(ready => {
         if (!active || !ready) return;
         setBusyCheck(() => false);
@@ -157,7 +160,7 @@ export default function App() {
       });
     }
     return () => { active = false; };
-  }, [current, progress, incoming]);
+  }, [current, progress, incoming, saving]);
 
   const updateSettings = (s: Settings) => { setSettings(s); saveSettings(s); };
   const ul = settings.userLanguage;

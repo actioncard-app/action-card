@@ -1,10 +1,30 @@
-// App updates: the new service worker activates in the background (autoUpdate), but the page is only reloaded when
-// the user is not in the middle of something (no OCR running). The current card is kept in sessionStorage, so it
-// survives the reload. Until then the old version keeps running.
+import { useLayoutEffect } from 'react';
+
+// Editors can overlap. Recheck after the React commit so App can first start saving
+// the latest card to session storage, even when the last editor just closed.
+let blockers = 0;
+function blockReload() {
+  blockers++;
+  return () => {
+    blockers--;
+    if (!blockers) queueMicrotask(idleNow);
+  };
+}
+
+export function useUpdateBlocker(active: boolean) {
+  useLayoutEffect(() => active ? blockReload() : undefined, [active]);
+}
+
+/** Writes must finish even if the user leaves the screen that started them. */
+export async function duringWrite<T>(work: () => Promise<T>): Promise<T> {
+  const release = blockReload();
+  try { return await work(); } finally { release(); }
+}
+
 let pending = false;
 let isBusy: () => boolean = () => false;
 const tryReload = () => {
-  if (!pending || isBusy()) return;
+  if (!pending || blockers || isBusy()) return;
   try { sessionStorage.setItem(UPDATE_RELOAD, '1'); } catch { return; }
   pending = false;
   window.location.reload();

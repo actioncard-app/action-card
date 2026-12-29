@@ -1,5 +1,6 @@
 // Pro subscription UI: settings section, paywall dialog, restore. Purchase plumbing lives in src/lib/pro.ts.
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
+import { useModalFocus } from './useModalFocus';
 import { FREE_SCANS, resetDate, scansLeft } from '../lib/limits';
 import { useLang, useT } from '../lib/i18n';
 import type { Settings } from '../lib/settings';
@@ -30,9 +31,8 @@ function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'sca
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const can = proPurchasable();
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (can) Promise.all(PLANS.map((p) => proProduct(p))).then(([y, m]) => setInfo({ year: y, month: m })); ref.current?.focus(); }, [can]);
-  useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
+  const ref = useModalFocus(onClose);
+  useEffect(() => { if (can) Promise.all(PLANS.map((p) => proProduct(p))).then(([y, m]) => setInfo({ year: y, month: m })); }, [can]);
   useEffect(() => { if (owned) setMsg(null); }, [owned]);
   const buy = async () => {
     setBusy(true); setMsg(null);
@@ -153,16 +153,21 @@ function ProSectionInner({ settings, onChange }: { settings: Settings; onChange:
 /** Free Core keeps 1 saved letter. Saving another: replace the saved one (only when exactly one is saved) or see Pro.
  *  The open letter is never thrown away: closing keeps it on screen, unsaved. */
 export function SaveLimitDialog({ hasOne, onReplace, onClose }: { hasOne: boolean; onReplace: () => void; onClose: () => void }) {
-  const t = useT();
   const [pw, setPw] = useState(false);
-  if (pw) return <Paywall onClose={() => { setPw(false); onClose(); }} />;
+  if (pw) return <Paywall onClose={onClose} />;
+  return <SaveLimitChoice hasOne={hasOne} onReplace={onReplace} onClose={onClose} onPro={() => setPw(true)} />;
+}
+
+function SaveLimitChoice({ hasOne, onReplace, onClose, onPro }: { hasOne: boolean; onReplace: () => void; onClose: () => void; onPro: () => void }) {
+  const t = useT();
+  const ref = useModalFocus(onClose);
   return (
     <div className="paywall-backdrop" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="paywall" role="dialog" aria-modal="true" aria-labelledby="sl-title" data-testid="save-limit">
+      <div className="paywall" role="dialog" aria-modal="true" aria-labelledby="sl-title" ref={ref} tabIndex={-1} data-testid="save-limit">
         <h2 id="sl-title">{t('core_save_title')}</h2>
         <p className="small">{t('core_save_body')}</p>
         {hasOne && <button className="btn secondary block" onClick={onReplace} data-testid="save-replace">{t('core_replace')}</button>}
-        <button className="btn primary block" onClick={() => setPw(true)} data-testid="save-limit-pro"><IconStar size={18} /> {t('pro_open')}</button>
+        <button className="btn primary block" onClick={onPro} data-testid="save-limit-pro"><IconStar size={18} /> {t('pro_open')}</button>
         <button className="btn ghost block" onClick={onClose} data-testid="save-limit-close">{t('cancel')}</button>
       </div>
     </div>

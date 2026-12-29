@@ -65,6 +65,7 @@ export interface DeadlineCalc {
   unit: 'day' | 'week' | 'month' | 'hour';
   business: boolean;
   direction: 'after' | 'before';
+  directionUnclear?: boolean;
   anchor: 'issue' | 'receipt' | 'unspecified' | 'arrival' | 'departure' | 'appointment' | 'move-in';
   base: { iso: string; snippet: string; label: string; ambiguous?: boolean; repaired?: string } | null;
   resultIso: string | null;
@@ -117,6 +118,7 @@ export interface ActionCard {
   replyGoal?: ReplyGoal;
   repliedAt?: number;
   followUpIso?: string | null;
+  followUpDismissed?: boolean;
   /** Present only for a deadline the user explicitly asked to be reminded about. */
   deadlineReminder?: { iso: string; days: number[] };
   /** True when added manually from the Paperwork Dashboard without a photo scan. */

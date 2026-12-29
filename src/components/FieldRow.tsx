@@ -1,3 +1,4 @@
+import { useUpdateBlocker } from '../lib/update';
 import { useState, type ReactNode } from 'react';
 import type { Confidence, Field } from '../lib/types';
 import { IconCheck, IconCopy, IconPencil } from './Icons';
@@ -40,6 +41,7 @@ export function EditedBadge({ short }: { short?: boolean }) {
 export default function FieldRow<T>({ name, label, icon, hero, field, display, extra, renderEditor, onEdit, dataValue, missingDisplay, snippetOverride, page, meaning, copyValue }: Props<T>) {
   const t = useT();
   const [editing, setEditing] = useState(false);
+  useUpdateBlocker(editing);
   const [copied, setCopied] = useState<'ok' | 'fail' | null>(null);
   const doCopy = async () => { const ok = await copyText(copyValue!); setCopied(ok ? 'ok' : 'fail'); setTimeout(() => setCopied(null), 1800); };
   const missing = field.value === null;

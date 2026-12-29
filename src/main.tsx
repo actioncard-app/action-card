@@ -8,7 +8,7 @@ import App from './App';
 import './styles.css';
 
 // Service worker: precaches the app + OCR engine + language data so it works offline.
-// New versions activate in the background; the reload waits until no OCR is running (src/lib/update.ts).
+// New versions activate in the background; the reload waits for scans, editors and writes to finish (src/lib/update.ts).
 // In the iOS app (Capacitor) the files ship inside the app, so no service worker is needed (and WKWebView does not
 // support one on the app:// scheme).
 if (!isNative()) registerSW({ immediate: true, onNeedReload });

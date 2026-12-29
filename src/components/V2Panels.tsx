@@ -1,6 +1,7 @@
 // Card panels added with the v1 features: read aloud + Easy Language, "when did you receive it?", payment QR,
 import { aiAvailable } from '../lib/ai-flag';
 // and the note for letters read in a language without wording rules.
+import { useUpdateBlocker } from '../lib/update';
 import { useEffect, useRef, useState } from 'react';
 import type { ActionCard, UiLangCode } from '../lib/types';
 import { UI_LANG_NAMES, RTL_LANGS } from '../lib/types';
@@ -67,10 +68,13 @@ export function ReceivedBox({ card, onChange }: { card: ActionCard; onChange: (c
   const ul = useLang();
   const L = card.userLanguage;
   const guess = guessCountry(card);
-  const [country, setCountry] = useState<string>(card.received?.country ?? ((RECEIPT_COUNTRIES as readonly string[]).includes(guess) ? guess : 'OTHER'));
+  const initialCountry = card.received?.country ?? ((RECEIPT_COUNTRIES as readonly string[]).includes(guess) ? guess : 'OTHER');
+  const [country, setCountry] = useState<string>(initialCountry);
   const [date, setDate] = useState(card.received?.iso ?? '');
   const calc = card.deadline.calc;
-  if (!calc || calc.anchor !== 'receipt' || card.deadline.edited) return null;
+  const visible = calc?.anchor === 'receipt' && !card.deadline.edited;
+  useUpdateBlocker(visible && (date !== (card.received?.iso ?? '') || country !== initialCountry));
+  if (!visible) return null;
   const res = card.received ? computeFromReceipt(calc, card.received.iso, card.received.postedIso, card.received.country, card.docType.value) : null;
   const fmt = (v: Record<string, string>) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^\d{4}-\d{2}-\d{2}$/.test(x) ? formatDate(x, L) : x]));
   const today = localDateIso();
@@ -110,6 +114,7 @@ function PaymentForm({ card, defaults }: { card: ActionCard; defaults: ReturnTyp
   const t = useT();
   const qr = card.payQr;
   const [form, setForm] = useState(defaults);
+  useUpdateBlocker(form !== defaults && (form.name !== defaults.name || form.amount !== defaults.amount || form.reference !== defaults.reference));
   const { iban, name, amount, reference: ref } = form;
   const revision = useRef(0);
   const [img, setImg] = useState<string | null>(null);

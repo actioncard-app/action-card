@@ -39,6 +39,7 @@ export function combinedConfidence(pages: PageText[]): number | null {
 export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
   const out: ActionCard = { ...next, status: prev.status, title: prev.title, sender: prev.sender,
     deadlineReminder: prev.deadlineReminder, manual: prev.manual, replyGoal: prev.replyGoal, repliedAt: prev.repliedAt, followUpIso: prev.followUpIso,
+    followUpDismissed: prev.followUpDismissed,
     received: prev.received, payQr: prev.payQr ?? next.payQr, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
   if (prev.docLanguage.edited) out.docLanguage = prev.docLanguage;
   if (prev.docType.edited) out.docType = prev.docType;

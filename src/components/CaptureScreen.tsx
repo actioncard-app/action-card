@@ -19,34 +19,30 @@ export default function CaptureScreen({ settings, onSettings, onFile, error, onL
   const left = limited ? scansLeft() : null;
   const reset = limited ? resetDate() : null;
   const resetTxt = reset ? reset.toLocaleDateString(ul, { day: 'numeric', month: 'long' }) : '';
-  // no free scans left: explain + paywall before the camera or picker opens (nothing is lost)
-  // a double tap must open the picker once: taps within 1.2 s of the last one are ignored (the input's own
-  // click, which bubbles up to the label, is let through)
+  const cameraInput = useRef<HTMLInputElement>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  // Ignore double taps and enforce the scan limit before opening either picker.
   const lastOpen = useRef(0);
   // an error (unreadable file, picture that won't open) is shown right under the buttons and scrolled into view
   const [sampleErr, setSampleErr] = useState<string | null>(null);
   const errRef = useRef<HTMLDivElement>(null);
   useEffect(() => { if (error || sampleErr) errRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, [error, sampleErr]);
-  const blocked = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).tagName === 'INPUT') return false;
-    if (left === 0) { e.preventDefault(); onLimit?.(); return true; }
+  const openPicker = (camera: boolean) => {
+    if (left === 0) { onLimit?.(); return; }
     const now = Date.now();
-    if (now - lastOpen.current < 1200) { e.preventDefault(); return true; }
+    if (now - lastOpen.current < 1200) return;
     lastOpen.current = now;
-    return false;
+    if (camera && isNative()) {
+      nativePhoto('camera').then(f => { if (f) onFile(f); }).catch(err => setSampleErr(cameraErrorText(err, t)));
+    } else {
+      (camera ? cameraInput : uploadInput).current?.click();
+    }
   };
   const [intro, setIntro] = useState(() => !introSeen());
   const close = () => { setIntroSeen(true); setIntro(false); };
   const trySample = async () => {
     setSampleErr(null);
     try { const f = await makeSampleFile(); close(); onFile(f, true); } catch (e) { setSampleErr(t('sample_err', { msg: (e as Error)?.message ?? String(e) })); }
-  };
-  // iOS app: native camera / photo library instead of the web file picker
-  const native = (e: React.MouseEvent, from: 'camera') => {
-    if (blocked(e)) return;
-    if (!isNative()) return;
-    e.preventDefault();
-    nativePhoto(from).then((f) => { if (f) onFile(f); }).catch((err) => setSampleErr(cameraErrorText(err, t)));
   };
   const pick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
@@ -89,19 +85,19 @@ export default function CaptureScreen({ settings, onSettings, onFile, error, onL
       )}
 
       <div className="capture-actions">
-        <label className="btn primary big" data-testid="camera-btn" onClick={(e) => native(e, 'camera')}>
-          <input type="file" accept="image/*" capture="environment" onChange={pick} hidden />
+        <input ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={pick} hidden />
+        <button type="button" className="btn primary big" data-testid="camera-btn" onClick={() => openPicker(true)}>
           <span className="btn-ic" aria-hidden><IconCamera size={26} /></span>
           <span className="btn-txt"><span>{t('take_photo')}</span><small>{t('opens_camera')}</small></span>
-        </label>
+        </button>
         {/* One picker for photos, screenshots and PDFs. On iOS the system sheet offers Photo Library, Take Photo and
             Choose File (Files/iCloud), with no photo-library permission needed. iOS hands over library photos as JPEG
             (HEIC is not listed in accept); HEIC from Files is decoded by WebKit and converted in normalizeImage. */}
-        <label className="btn secondary big" data-testid="upload-btn" onClick={(e) => { blocked(e); }}>
-          <input type="file" accept="image/*,application/pdf,.pdf" onChange={pick} hidden data-testid="file-input" />
+        <input ref={uploadInput} type="file" accept="image/*,application/pdf,.pdf" onChange={pick} hidden data-testid="file-input" />
+        <button type="button" className="btn secondary big" data-testid="upload-btn" onClick={() => openPicker(false)}>
           <span className="btn-ic" aria-hidden><IconImage size={26} /></span>
           <span className="btn-txt"><span>{t('choose_gallery')}</span><small>{t('screenshots_ok')}</small></span>
-        </label>
+        </button>
       </div>
 
       {error && <div ref={errRef} className="alert error" role="alert" data-testid="scan-error">{error}</div>}

@@ -1,3 +1,4 @@
+import { useUpdateBlocker, duringWrite } from '../lib/update';
 import { useContext, useEffect, useState } from 'react';
 import { cancelCardReminders, isNative } from '../lib/native';
 import { CARD_STATUSES, DOC_TYPES, type CardStatus, type DocType, type SavedCard, type UiLangCode } from '../lib/types';
@@ -28,6 +29,7 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
   const [filter, setFilter] = useState<DashboardFilter>('all');
   const [query, setQuery] = useState('');
   const [showManual, setShowManual] = useState(false);
+  useUpdateBlocker(showManual);
   const [wall, setWall] = useState(false);
 
   // manual obligation form state
@@ -81,7 +83,7 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
       notes: mNotes,
       userLanguage,
     });
-    try { await saveCard(item); } catch { setManualError(tv11(userLanguage, 'storage_error')); return; }
+    try { await duringWrite(() => saveCard(item)); } catch { setManualError(tv11(userLanguage, 'storage_error')); return; }
     setMTitle(''); setMSender(''); setMDeadline(''); setMAmount(''); setMRef(''); setMNotes(''); setMStatus('action_required');
     setShowManual(false);
     refresh();

@@ -47,10 +47,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // Precache the app shell, the SIMD OCR core and the 6 rule-language traineddata files so OCR works offline.
+        // Precache the app shell, both OCR cores and the 6 rule-language traineddata files so OCR works offline.
         // The 12 extra reading languages (2-3 MB each) are cached on first use by the runtime rule below.
-        globPatterns: ['index.html', '**/*.{js,mjs,css,ico,png,svg,webmanifest}', 'tesseract/lang/{eng,deu,fra,spa,ita,por}.traineddata.gz', 'tesseract/worker.min.js', 'tesseract/core/tesseract-core-simd-lstm.wasm.js'],
-        globIgnores: ['tesseract/core/tesseract-core-lstm.wasm.js'],
+        globPatterns: ['index.html', '**/*.{js,mjs,css,ico,png,svg,webmanifest}', 'tesseract/lang/{eng,deu,fra,spa,ita,por}.traineddata.gz', 'tesseract/worker.min.js', 'tesseract/core/tesseract-core-simd-lstm.wasm.js', 'tesseract/core/tesseract-core-lstm.wasm.js'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         importScripts: ['share-target-sw.js'],
         clientsClaim: true,
@@ -67,7 +66,7 @@ export default defineConfig({
             options: { cacheName: 'pages', networkTimeoutSeconds: 5, expiration: { maxEntries: 10 } },
           },
           {
-            // Non-SIMD fallback core for old devices: cached on first use.
+            // Additional OCR languages are cached on first use.
             // RegExp, not a closure: Workbox serialises this into sw.js, where `base` would not exist.
             urlPattern: new RegExp(`${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}tesseract/`),
             handler: 'CacheFirst',

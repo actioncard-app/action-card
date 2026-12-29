@@ -343,9 +343,9 @@ async function main() {
     const manual = createManualSavedCard({ title: 'Test', amount: 1234.56, docType: 'utility_bill', userLanguage: 'en', deadlineIso: '2020-01-01' });
     ok('Manual card initialized with reply', !!manual.card.reply.docText);
     ok('Localized amount search', filterCards([manual], 'all', '1.234,56').length === 1);
-    const prev: ActionCard = { ...manual.card, status: 'paid', sender: 'Office', replyGoal: 'installments', repliedAt: 123, followUpIso: '2027-01-05' };
+    const prev: ActionCard = { ...manual.card, status: 'paid', sender: 'Office', replyGoal: 'installments', repliedAt: 123, followUpIso: '2027-01-05', followUpDismissed: false };
     const merged = keepEdits(prev, makeCard('other', null).card);
-    for (const key of ['status','title','sender','manual','replyGoal','repliedAt','followUpIso'] as const) ok('keepEdits ' + key, merged[key] === prev[key]);
+    for (const key of ['status','title','sender','manual','replyGoal','repliedAt','followUpIso','followUpDismissed'] as const) ok('keepEdits ' + key, merged[key] === prev[key]);
     const html = renderToStaticMarkup(createElement(CardView, {
       current: { ...manual, saved: true, card: prev }, onSteps: async () => {}, onChange() {}, onSave: async () => {}, onNew() {},
     }));
@@ -390,7 +390,7 @@ async function main() {
     ok('Merge by ID without duplicate or overwrite', !newRenewals(restored, [renewal]).length && newRenewals({ ...restored, renewals: [renewal, renewal] }, []).length === 1);
     ok('Old backup without renewals', !parseBackup(JSON.stringify({ ...file, renewals: undefined })).renewals.length);
     ok('Combined PDF contains renewals', cardsToPdf([saved], 'en', new Date(), [renewal]).output().includes(renewal.title));
-    for (const patch of [{status:'unknown'}, {manual:1}, {replyGoal:'bad'}, {repliedAt:-1}, {followUpIso:'2025-02-29'}, {deadline:{}}, {docType:{value:'bad'}}, {reply:{}}, {datesSeen:[null]}, {pages:[{}]}, {amount:{value:'NaN'}}]) {
+    for (const patch of [{status:'unknown'}, {manual:1}, {replyGoal:'bad'}, {repliedAt:-1}, {followUpDismissed:1}, {followUpIso:'2025-02-29'}, {deadline:{}}, {docType:{value:'bad'}}, {reply:{}}, {datesSeen:[null]}, {pages:[{}]}, {amount:{value:'NaN'}}]) {
       ok('Reject malformed card ' + Object.keys(patch)[0], throws(() => parseBackup(JSON.stringify({ ...file, cards: [{ ...saved, photo: undefined, card: { ...saved.card, ...patch } }] }))));
     }
     for (const patch of [{category:'foo'}, {status:'bad'}, {expiryDate:'2028-02-31'}, {reminderDays:[8]}, {actByDate:'2030-01-01'}]) {
@@ -499,6 +499,7 @@ async function main() {
     ok('Manual card shows the document type as subtitle', mh.includes('card-manual-type'));
     const replied = { ...manual.card, status: 'replied' as const, repliedAt: 5 };
     ok('Replied card without follow-up keeps the 7/14-day choices', view(replied).includes('followup-box'));
+    ok('Declining a follow-up stays dismissed on reopen', !view({ ...replied, followUpDismissed: true }).includes('followup-box'));
     ok('Replied card with follow-up hides the choices', !view({ ...replied, followUpIso: '2030-01-01' }).includes('followup-box'));
     ok('Paid card does not show follow-up choices', !view({ ...replied, status: 'paid' as const }).includes('followup-box'));
     const blank = makeCard('blank', null);
