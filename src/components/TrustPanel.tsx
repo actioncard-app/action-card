@@ -1,7 +1,7 @@
 import type { ActionCard } from '../lib/types';
 import { useLang, useT, type TFn } from '../lib/i18n';
-import { DIR_KEY, glossTerms, type DirectionResult, type CheckKey } from '../lib/trust';
-export { DIR_KEY, MEAN_KEY } from '../lib/trust';
+import { directionKey, glossTerms, type DirectionResult, type CheckKey } from '../lib/trust';
+export { directionKey, MEAN_KEY } from '../lib/trust';
 import { stepsFor } from '../lib/steps';
 import { ConfidenceBadge } from './FieldRow';
 import { IconAlert, IconCheck } from './Icons';
@@ -15,7 +15,7 @@ export function DirectionLine({ dir, amountSnippet }: { dir: DirectionResult; am
   const same = !!dir.snippet && !!amountSnippet && norm(amountSnippet).includes(norm(dir.snippet));
   return (
     <div className={`direction dir-${dir.value}`} data-testid="money-direction" data-direction={dir.value}>
-      <div className="dir-head"><span className="field-label">{t('dir_label')}</span><strong className="dir-value">{t(DIR_KEY[dir.value])}</strong><ConfidenceBadge c={dir.confidence} /></div>
+      <div className="dir-head"><span className="field-label">{t('dir_label')}</span><strong className="dir-value">{t(directionKey(dir))}</strong><ConfidenceBadge c={dir.confidence} /></div>
       {same ? null : dir.snippet ? <blockquote className="snippet" data-testid="direction-snippet"><span className="snippet-label">{t('from_doc')}</span> “{dir.snippet}”</blockquote>
         : <p className="small muted">{t('dir_unclear_note')}</p>}
       {dir.noPayment && <p className="note" data-testid="no-payment">{t('no_payment')} “{dir.noPayment}”</p>}

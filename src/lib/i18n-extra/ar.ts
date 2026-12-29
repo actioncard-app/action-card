@@ -1,6 +1,15 @@
 // Arabic interface strings (Modern Standard Arabic, right-to-left). NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const ar: Record<Key, string> = {
+  rent_month: "{amount} شهريًا",
+  action_rent: "راجع الشروط المقترحة ورد كتابيًا بالقبول أو الرفض بحلول {date}.",
+  action_lease: "راجع إشعار الإيجار وتحقق مما إذا كان يلزم رد كتابي.",
+  dir_none: "لا يلزم الدفع",
+  sum_zero: "المبلغ المستحق {amount}. لا يلزم الدفع. احتفظ بالمستند.",
+  sum_rent: "الإيجار المقترح {amount}. يرجى الرد بحلول {date}.",
+  sum_discount: "ادفع {amount} بحلول {date}. بعد ذلك يصبح المبلغ الكامل {full}.",
+  action_attend: "احضر موعدك في {date} وأحضر المستندات المذكورة.",
+  action_refund: "لا يلزم الدفع. تحقق من وصول المبلغ المسترد {amount} إلى حسابك المصرفي.",
   calc_work_one: "يوم عمل",
   calc_work_few: "أيام عمل",
   calc_work_many: "يوم عمل",
@@ -56,6 +65,10 @@ const ar: Record<Key, string> = {
   never_dosing: 'لا يقدّم هذا التطبيق أي نصيحة بشأن الجرعات. تأكّد من الصيدلي أو الطبيب قبل تناول أي دواء.',
   draft_reply: 'مسودة رد · {lang}', copy_lang: 'نسخ النص بـ{lang}', same_reply: 'الرد نفسه · {lang} (لتعرف ما ترسله)', copy: 'نسخ',
   details: 'التفاصيل', doc_type: 'نوع المستند', reference: 'المرجع / رقم الملف', full_text: 'النص الكامل المقروء من الصورة', ocr_conf: '(ثقة التعرّف {pct}٪)', no_text_found: '(لم يُعثر على نص)',
+  page_different: "تبدو هذه الصفحة جزءًا من رسالة أخرى. هل تريد بدء مسح ضوئي جديد؟",
+  page_duplicate: "يبدو أنك مسحت الصفحة نفسها مرة أخرى.",
+  page_add_anyway: "إضافة على أي حال",
+  page_skip: "تخطّي",
   save_card: 'حفظ البطاقة', saved: 'محفوظة', pdf: 'PDF', export_pdf: 'تصدير PDF', new_scan: 'مسح جديد',
   save_error: 'تعذّر الحفظ على هذا الهاتف ({msg}). صدّر ملف PDF بدلًا من ذلك.', save: 'حفظ', cancel: 'إلغاء',
   today: 'اليوم', tomorrow: 'غدًا', in_days: 'بعد {n} يوم', day_ago: 'قبل يوم واحد', days_ago: 'قبل {n} يوم',

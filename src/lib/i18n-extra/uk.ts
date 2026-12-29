@@ -1,6 +1,15 @@
 // Ukrainian interface strings (formal "ви"). NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const uk: Record<Key, string> = {
+  rent_month: "{amount} на місяць",
+  action_rent: "Перегляньте умови й до {date} письмово повідомте, чи погоджуєтеся ви.",
+  action_lease: "Прочитайте повідомлення про оренду й перевірте, чи потрібна письмова відповідь.",
+  dir_none: "Сплачувати не потрібно",
+  sum_zero: "До сплати {amount}. Платити не потрібно. Збережіть документ.",
+  sum_rent: "Запропонована орендна плата — {amount}. Дайте відповідь до {date}.",
+  sum_discount: "Сплатіть {amount} до {date}. Потім повна сума становитиме {full}.",
+  action_attend: "Прийдіть на прийом {date} із зазначеними документами.",
+  action_refund: "Не платіть. Перевірте повернення {amount} на банківський рахунок.",
   calc_work_one: "робочий день",
   calc_work_few: "робочі дні",
   calc_work_many: "робочих днів",
@@ -56,6 +65,10 @@ const uk: Record<Key, string> = {
   never_dosing: 'Цей застосунок ніколи не дає порад щодо дозування. Перед прийомом будь-яких ліків порадьтеся з фармацевтом або лікарем.',
   draft_reply: 'Чернетка відповіді · {lang}', copy_lang: 'Скопіювати текст ({lang})', same_reply: 'Та сама відповідь · {lang} (щоб ви знали, що надсилаєте)', copy: 'Копіювати',
   details: 'Подробиці', doc_type: 'Тип документа', reference: 'Номер справи / посилання', full_text: 'Увесь текст, прочитаний із фото', ocr_conf: '(точність OCR {pct}%)', no_text_found: '(текст не знайдено)',
+  page_different: "Схоже, ця сторінка з іншого листа. Почати нове сканування?",
+  page_duplicate: "Схоже, ви знову відсканували ту саму сторінку.",
+  page_add_anyway: "Усе одно додати",
+  page_skip: "Пропустити",
   save_card: 'Зберегти картку', saved: 'Збережено', pdf: 'PDF', export_pdf: 'Експорт у PDF', new_scan: 'Нове сканування',
   save_error: 'Не вдалося зберегти на цьому телефоні ({msg}). Експортуйте PDF.', save: 'Зберегти', cancel: 'Скасувати',
   today: 'Сьогодні', tomorrow: 'Завтра', in_days: 'через {n} дн.', day_ago: '1 день тому', days_ago: '{n} дн. тому',

@@ -6,13 +6,13 @@ import { aiAvailable } from './ai-flag';
 import { isNative } from './native';
 import type { ActionCard, Field, SavedCard } from './types';
 import { LANG_NAMES } from './types';
-import { DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatAmount } from './templates';
+import { datedTime, DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatAmount } from './templates';
 import { daysUntil } from './extract';
 import type { Confidence, UiLangCode } from './types';
 import { makeT, type Key, type TFn } from './i18n';
 const CONF_KEY: Record<Confidence, Key> = { high: 'conf_high', medium: 'conf_medium', low: 'conf_low' };
 import { calcAnchor, calcText, calcWarning } from './extract/relative';
-import { DIR_KEY, moneyDirection, needsChecking } from './trust';
+import { directionKey, moneyDirection, needsChecking } from './trust';
 import { stepsFor } from './steps';
 
 // Helvetica's WinAnsi repertoire, including the CP1252 punctuation mapped by jsPDF.
@@ -146,7 +146,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: UiLangCode =
     ...deadline, snippet: deadline.edited ? deadline.snippet : null,
     note: deadline.edited ? undefined : calcWarning(deadline.calc, t, deadline.note),
   } : deadline;
-  field(dlLabel, shownDeadline, card.deadline.value ? isCardDone(card) ? formatDate(card.deadline.value, L) + ' · ' + statusLabel(cardStatus(card), ul) : `${formatDate(card.deadline.value, L)} (${days >= 0 ? t('pdf_days_left', { n: days, date: today }) : t('pdf_days_ago', { n: -days, date: today })})` : '');
+  field(dlLabel, shownDeadline, card.deadline.value ? isCardDone(card) ? datedTime(formatDate(card.deadline.value, L), card.deadline) + ' · ' + statusLabel(cardStatus(card), ul) : `${datedTime(formatDate(card.deadline.value, L), card.deadline)} (${days >= 0 ? t('pdf_days_left', { n: days, date: today }) : t('pdf_days_ago', { n: -days, date: today })})` : '');
   if (card.received) text(t('pdf_received', { date: formatDate(card.received.iso, L) }), 8.5, 'italic', [60, 60, 60]);
   if (card.deadline.calc && !card.deadline.edited) {
     const c = card.deadline.calc;
@@ -159,7 +159,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: UiLangCode =
   field(t('money'), card.amount, card.amount.value ? formatAmount(card.amount.value, L) : '');
   const dir = moneyDirection(card);
   if (card.amount.value) {
-    text(`${t('dir_label')}: ${t(DIR_KEY[dir.value])}${dir.confidence ? ' - ' + t('pdf_conf', { v: t(CONF_KEY[dir.confidence]) }) : ''}`, 10, 'bold', [15, 76, 92]);
+    text(`${t('dir_label')}: ${t(directionKey(dir))}${dir.confidence ? ' - ' + t('pdf_conf', { v: t(CONF_KEY[dir.confidence]) }) : ''}`, 10, 'bold', [15, 76, 92]);
     if (dir.snippet) text(t('pdf_source', { v: dir.snippet }), 8.5, 'italic', [60, 60, 60]);
     y += 3;
   }

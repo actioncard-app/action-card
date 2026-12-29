@@ -8,7 +8,7 @@ import { findMoney, listAmounts, paymentRuledOut } from './money';
 import { findReference, findLabelQuote } from './reference';
 import { findIban } from './iban';
 import { hotelStatus } from './hotel';
-import { nextActionText, replyText, missingStart } from '../templates';
+import { fieldAction, nextActionText, replyText, missingStart } from '../templates';
 
 export { detectLanguage } from './language';
 
@@ -26,7 +26,7 @@ export function extractRules(rawText: string, opts: { userLanguage: Lang; docLan
   const docType = detectDocType(text);
   const type: DocType = docType.value ?? 'unknown';
   const dl = findDeadline(text, type, docLanguage.value, opts.repairYears ?? (opts.ocrConfidence !== 100));
-  const amount = findMoney(text, type);
+  const amount = findMoney(text, type, dl.field.value);
   const reference = findReference(text);
   const card: ActionCard = {
     id: newId(),
@@ -57,20 +57,22 @@ export function regenerateActions(card: ActionCard): ActionCard {
   const docLang = card.docLanguage.value ?? 'en';
   const out = { ...card };
   const status = type === 'hotel_cancellation' ? hotelStatus(card.ocrText) : 'active';
+  const neutral = paymentRuledOut(card);
   if (!card.nextAction.edited) {
     // a Guess amount (or one with two possible readings) is never stated as fact in the next step
-    const neutral = paymentRuledOut(card);
-    let text = nextActionText(neutral ? 'unknown' : type, card.userLanguage, card.deadline.value,
+    let text = fieldAction(card, card.userLanguage) ?? nextActionText(neutral ? 'unknown' : type, card.userLanguage, card.deadline.value,
       statedAmount(card.amount), neutral ? card.userLanguage : card.docLanguage.value, status);
     if (!card.deadline.value && card.deadline.calc) text += ' ' + missingStart(card.deadline.calc, card.userLanguage);
     out.nextAction = { text };
   }
   if (!card.reply.edited) {
+    // A settled bill or a credit should not ask for instructions to pay.
+    const replyType = type === 'utility_bill' && neutral ? 'unknown' : type;
     out.reply = card.replyGoal && card.replyGoal !== 'default'
       ? buildGoalReply({ ...card, reply: { ...card.reply, docLang } }, card.replyGoal, card.userLanguage) : {
       docLang,
-      docText: replyText(type, docLang, card.reference.value, card.docLanguage.value === card.userLanguage, status),
-      userText: replyText(type, card.userLanguage, card.reference.value, card.docLanguage.value === card.userLanguage, status),
+      docText: replyText(replyType, docLang, card.reference.value, card.docLanguage.value === card.userLanguage, status),
+      userText: replyText(replyType, card.userLanguage, card.reference.value, card.docLanguage.value === card.userLanguage, status),
     };
   }
   return out;

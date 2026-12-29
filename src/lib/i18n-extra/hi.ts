@@ -1,6 +1,15 @@
 // Hindi interface strings. Formal "आप". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const hi: Record<Key, string> = {
+  rent_month: "{amount} प्रति माह",
+  action_rent: "प्रस्तावित शर्तें जाँचें और {date} तक लिखकर बताएँ कि आप सहमत हैं या नहीं।",
+  action_lease: "किराये का नोटिस पढ़ें और देखें कि लिखित जवाब देना है या नहीं।",
+  dir_none: "कुछ नहीं चुकाना है",
+  sum_zero: "देय राशि {amount} है। भुगतान की ज़रूरत नहीं है। दस्तावेज़ संभालकर रखें।",
+  sum_rent: "प्रस्तावित किराया {amount} है। {date} तक जवाब दें।",
+  sum_discount: "{date} तक {amount} चुकाएँ। उसके बाद पूरी राशि {full} है।",
+  action_attend: "{date} को मिलने जाएँ और बताए गए दस्तावेज़ साथ लें।",
+  action_refund: "भुगतान की ज़रूरत नहीं। बैंक खाते में {amount} की वापसी जाँचें।",
   calc_work_one: "कार्यदिवस",
   calc_work_few: "कार्यदिवस",
   calc_work_many: "कार्यदिवस",
@@ -61,6 +70,10 @@ const hi: Record<Key, string> = {
   draft_reply: "जवाब का मसौदा · {lang}", copy_lang: "{lang} पाठ कॉपी करें", same_reply: "वही जवाब · {lang} (ताकि आपको पता हो आप क्या भेज रहे हैं)", copy: "कॉपी करें",
   details: "विवरण", doc_type: "दस्तावेज़ का प्रकार", reference: "संदर्भ / केस संख्या", full_text: "फ़ोटो से पढ़ा गया पूरा पाठ",
   ocr_conf: "(OCR विश्वास {pct}%)", no_text_found: "(कोई पाठ नहीं मिला)",
+  page_different: "यह पन्ना किसी दूसरे पत्र का लगता है। नया स्कैन शुरू करें?",
+  page_duplicate: "लगता है आपने वही पन्ना फिर से स्कैन किया है।",
+  page_add_anyway: "फिर भी जोड़ें",
+  page_skip: "छोड़ें",
   save_card: "कार्ड सहेजें", saved: "सहेजा गया", pdf: "PDF", export_pdf: "PDF निर्यात करें", new_scan: "नया स्कैन",
   save_error: "इस फ़ोन पर सहेजा नहीं जा सका ({msg})। इसके बजाय PDF निर्यात करें।",
   save: "सहेजें", cancel: "रद्द करें", today: "आज", tomorrow: "कल", in_days: "{n} दिनों में", day_ago: "1 दिन पहले", days_ago: "{n} दिन पहले",

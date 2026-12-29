@@ -1,6 +1,15 @@
 // Urdu interface strings (right-to-left). Formal "آپ". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const ur: Record<Key, string> = {
+  rent_month: "{amount} ماہانہ",
+  action_rent: "شرائط دیکھ کر {date} تک تحریری طور پر قبول یا انکار کا جواب دیں۔",
+  action_lease: "کرائے کا نوٹس پڑھیں اور دیکھیں کہ تحریری جواب درکار ہے یا نہیں۔",
+  dir_none: "ادائیگی کی ضرورت نہیں",
+  sum_zero: "واجب الادا رقم {amount} ہے۔ ادائیگی کی ضرورت نہیں۔ دستاویز محفوظ رکھیں۔",
+  sum_rent: "مجوزہ کرایہ {amount} ہے۔ {date} تک جواب دیں۔",
+  sum_discount: "{date} تک {amount} ادا کریں۔ اس کے بعد پوری رقم {full} ہے۔",
+  action_attend: "{date} کو ملاقات کے لیے درج دستاویزات ساتھ لائیں۔",
+  action_refund: "ادائیگی کی ضرورت نہیں۔ بینک میں {amount} کی واپسی چیک کریں۔",
   calc_work_one: "کام کا دن",
   calc_work_few: "کام کے دن",
   calc_work_many: "کام کے دن",
@@ -61,6 +70,10 @@ const ur: Record<Key, string> = {
   draft_reply: "جواب کا مسودہ · {lang}", copy_lang: "{lang} متن کاپی کریں", same_reply: "وہی جواب · {lang} (تاکہ آپ کو پتا ہو آپ کیا بھیج رہے ہیں)", copy: "کاپی کریں",
   details: "تفصیلات", doc_type: "دستاویز کی قسم", reference: "حوالہ / کیس نمبر", full_text: "تصویر سے پڑھا گیا پورا متن",
   ocr_conf: "(OCR اعتماد {pct}%)", no_text_found: "(کوئی متن نہیں ملا)",
+  page_different: "لگتا ہے یہ صفحہ کسی دوسرے خط کا ہے۔ نیا اسکین شروع کریں؟",
+  page_duplicate: "لگتا ہے آپ نے وہی صفحہ دوبارہ اسکین کیا ہے۔",
+  page_add_anyway: "پھر بھی شامل کریں",
+  page_skip: "چھوڑ دیں",
   save_card: "کارڈ محفوظ کریں", saved: "محفوظ ہو گیا", pdf: "PDF", export_pdf: "PDF برآمد کریں", new_scan: "نیا اسکین",
   save_error: "اس فون پر محفوظ نہیں ہو سکا ({msg})۔ اس کی بجائے PDF برآمد کریں۔",
   save: "محفوظ کریں", cancel: "منسوخ کریں", today: "آج", tomorrow: "کل", in_days: "{n} دن میں", day_ago: "1 دن پہلے", days_ago: "{n} دن پہلے",

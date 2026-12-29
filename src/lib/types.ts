@@ -30,7 +30,7 @@ export const TESS_CODE: Record<ReadLang, string> = {
 
 export const DOC_TYPES = [
   'parking_fine', 'medicine_label', 'airline_cancellation', 'hotel_cancellation',
-  'visa_entry', 'rental_move_in',
+  'visa_entry', 'rental_move_in', 'rent_notice',
   'tax_office', 'health_insurance', 'debt_collection', 'utility_bill', 'benefits_office', 'broadcast_fee',
   'school_notice',
   'unknown',
@@ -70,9 +70,9 @@ export interface DeadlineCalc {
   base: { iso: string; snippet: string; label: string; ambiguous?: boolean; repaired?: string } | null;
   resultIso: string | null;
 }
-export interface OtherDeadline { iso: string | null; kind: DeadlineKind; snippet: string; calc?: DeadlineCalc; note?: string }
+export interface OtherDeadline { iso: string | null; kind: DeadlineKind; appointmentTime?: string; snippet: string; calc?: DeadlineCalc; note?: string }
 
-export interface DateSeen { iso: string; kind?: DeadlineKind; snippet: string; precision: 'day' | 'month' }
+export interface DateSeen { iso: string; kind?: DeadlineKind; appointmentTime?: string; snippet: string; precision: 'day' | 'month' }
 
 /** OCR text of one photographed page. */
 export interface PageText { text: string; confidence: number | null }
@@ -87,9 +87,9 @@ export interface ActionCard {
   /** language the letter was READ in when it is not one of the six rule languages (docLanguage.value is then null) */
   readLanguage?: ReadLang;
   docType: Field<DocType>;
-  deadline: Field<string> & { kind: DeadlineKind; calc?: DeadlineCalc; selected?: boolean };
+  deadline: Field<string> & { kind: DeadlineKind; appointmentTime?: string; calc?: DeadlineCalc; selected?: boolean };
   otherDeadlines?: OtherDeadline[];
-  amount: Field<Money> & { credit?: boolean };
+  amount: Field<Money> & { credit?: boolean; fullAmount?: number; newRent?: boolean; monthly?: boolean };
   reference: Field<string>;
   /** bank account to pay to (IBAN, checksum-validated); absent on old cards */
   iban?: Field<string>;

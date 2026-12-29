@@ -1,6 +1,15 @@
 // Simplified Chinese interface strings. Formal "您". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const zh: Record<Key, string> = {
+  rent_month: "每月 {amount}",
+  action_rent: "请查看拟议条款，并在{date}前书面回复是否接受。",
+  action_lease: "请阅读租赁通知，确认是否需要书面回复。",
+  dir_none: "无需付款",
+  sum_zero: "应付金额为{amount}。无需付款，请保留此单据。",
+  sum_rent: "拟议租金为{amount}。请在{date}前回复。",
+  sum_discount: "请在{date}前支付{amount}，之后需支付全额{full}。",
+  action_attend: "请于{date}携带所列材料赴约。",
+  action_refund: "无需付款。请查看银行账户是否收到{amount}退款。",
   calc_work_one: "个工作日",
   calc_work_few: "个工作日",
   calc_work_many: "个工作日",
@@ -61,6 +70,10 @@ const zh: Record<Key, string> = {
   draft_reply: "回复草稿 · {lang}", copy_lang: "复制{lang}文本", same_reply: "同一回复 · {lang}（让您知道发送的内容）", copy: "复制",
   details: "详情", doc_type: "文件类型", reference: "参考号 / 案件编号", full_text: "从照片中读取的全部文字",
   ocr_conf: "（OCR 置信度 {pct}%）", no_text_found: "（未找到文字）",
+  page_different: "这一页似乎属于另一封信。要开始新的扫描吗？",
+  page_duplicate: "你似乎又扫描了同一页。",
+  page_add_anyway: "仍然添加",
+  page_skip: "跳过",
   save_card: "保存卡片", saved: "已保存", pdf: "PDF", export_pdf: "导出 PDF", new_scan: "新扫描",
   save_error: "无法在这部手机上保存（{msg}）。请改为导出 PDF。",
   save: "保存", cancel: "取消", today: "今天", tomorrow: "明天", in_days: "{n} 天后", day_ago: "1 天前", days_ago: "{n} 天前",

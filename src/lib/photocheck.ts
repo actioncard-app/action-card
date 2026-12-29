@@ -7,7 +7,7 @@ import { estimateSkew } from './geometry';
 export type PhotoIssue = 'dark' | 'blurry' | 'cut' | 'tilted';
 export interface PhotoCheck { issues: PhotoIssue[]; paper: number; sharpness: number; edgeInk: number; skew: number }
 
-export const LIMITS = { paper: 85, sharpness: 0.53, edgeInk: 0.004, skew: 12 };
+export const LIMITS = { paper: 85, sharpness: 0.53, edgeInk: 0.012, skew: 12 };
 
 export function checkPhoto(rgba: Uint8ClampedArray, w: number, h: number): PhotoCheck {
   const n = w * h;
@@ -25,19 +25,31 @@ export function checkPhoto(rgba: Uint8ClampedArray, w: number, h: number): Photo
   // sharpness: how steep the strongest edges are compared with the contrast right around them (7x7 window).
   // Independent of overall brightness/contrast; blur spreads every edge over more pixels and lowers it.
   const sharpness = edgeSteepness(g, w, h);
-  // cut off: text running into the frame edge (share of the ink inside a 1.5 % border band, thin strokes only)
-  const bw = Math.max(2, Math.round(Math.min(w, h) * 0.015));
-  let edge = 0;
-  const sides = [0, 0, 0, 0];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (!ink[y * w + x]) continue;
-    const s = x < bw ? 0 : x >= w - bw ? 1 : y < bw ? 2 : y >= h - bw ? 3 : -1;
-    if (s >= 0) { edge++; sides[s]++; }
+  // Measure each outer scanline separately. Count short ink runs bounded by
+  // paper on both sides that continue into the next pixel row/column.
+  // Solid desk margins, isolated specks and long border lines don't qualify.
+  function strokeShare(start: number, step: number, inward: number, length: number) {
+    let runs = 0, pixels = 0;
+    const maxStroke = Math.max(5, Math.round(length * 0.025));
+    for (let i = 0; i < length;) {
+      if (!ink[start + i * step]) { i++; continue; }
+      const begin = i;
+      let connected = false;
+      while (i < length && ink[start + i * step]) {
+        if (ink[start + i * step + inward]) connected = true;
+        i++;
+      }
+      if (connected && begin > 0 && i < length && i - begin <= maxStroke) {
+        runs++;
+        pixels += i - begin;
+      }
+    }
+    return runs >= 4 ? pixels / length : 0;
   }
-  // a solid dark band along the edge is the table/background, not text: only count sides whose band is mostly light
-  const bandShare = (s: number) => sides[s] / ((s < 2 ? h : w) * bw);
-  const textSides = sides.map((c, s) => (c > 0 && bandShare(s) < 0.35 ? c : 0));
-  const edgeInk = inkN ? textSides.reduce((a, b) => a + b, 0) / inkN : 0;
+  const edgeInk = Math.max(
+    strokeShare(0, w, 1, h), strokeShare(w - 1, w, -1, h),
+    strokeShare(0, 1, w, w), strokeShare(n - w, 1, -w, w),
+  );
   const skew = inkN > 200 ? estimateSkew(ink, w, h, 20) : 0;
   const issues: PhotoIssue[] = [];
   if (paper < LIMITS.paper) issues.push('dark');

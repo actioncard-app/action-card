@@ -1,6 +1,15 @@
 // Turkish interface strings. Formal "siz". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const tr: Record<Key, string> = {
+  rent_month: "Aylık {amount}",
+  action_rent: "Önerilen şartları inceleyin ve kabul edip etmediğinizi {date} tarihine kadar yazılı olarak bildirin.",
+  action_lease: "Kira bildirimini inceleyin ve yazılı yanıt gerekip gerekmediğini kontrol edin.",
+  dir_none: "Ödeme gerekmiyor",
+  sum_zero: "Ödenecek tutar {amount}. Ödeme gerekmiyor. Belgeyi saklayın.",
+  sum_rent: "Önerilen kira {amount}. {date} tarihine kadar yanıt verin.",
+  sum_discount: "{date} tarihine kadar {amount} ödeyin. Sonrasında tam tutar {full}.",
+  action_attend: "{date} tarihindeki randevunuza belirtilen belgeleri götürün.",
+  action_refund: "Ödeme gerekmiyor. {amount} tutarındaki iade için banka hesabınızı kontrol edin.",
   calc_work_one: "iş günü",
   calc_work_few: "iş günü",
   calc_work_many: "iş günü",
@@ -56,6 +65,10 @@ const tr: Record<Key, string> = {
   never_dosing: 'Bu uygulama asla doz tavsiyesi vermez. Herhangi bir ilacı almadan önce eczacıya veya doktora danışın.',
   draft_reply: 'Yanıt taslağı · {lang}', copy_lang: '{lang} metnini kopyala', same_reply: 'Aynı yanıt · {lang} (ne gönderdiğinizi bilmeniz için)', copy: 'Kopyala',
   details: 'Ayrıntılar', doc_type: 'Belge türü', reference: 'Referans / dosya numarası', full_text: 'Fotoğraftan okunan metnin tamamı', ocr_conf: '(OCR güveni %{pct})', no_text_found: '(metin bulunamadı)',
+  page_different: "Bu sayfa başka bir mektuba ait gibi görünüyor. Yeni bir tarama başlatılsın mı?",
+  page_duplicate: "Görünüşe göre aynı sayfayı tekrar taradınız.",
+  page_add_anyway: "Yine de ekle",
+  page_skip: "Atla",
   save_card: 'Kartı kaydet', saved: 'Kaydedildi', pdf: 'PDF', export_pdf: 'PDF olarak dışa aktar', new_scan: 'Yeni tarama',
   save_error: 'Bu telefona kaydedilemedi ({msg}). Bunun yerine PDF dışa aktarın.', save: 'Kaydet', cancel: 'İptal',
   today: 'Bugün', tomorrow: 'Yarın', in_days: '{n} gün sonra', day_ago: '1 gün önce', days_ago: '{n} gün önce',

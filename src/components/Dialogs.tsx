@@ -1,4 +1,5 @@
-// Blocking questions shown over the app: the photo check before OCR, and the AI send preview before every send.
+// Blocking questions shown over the app.
+import type { PageWarning } from '../lib/pages';
 import { useModalFocus } from './useModalFocus';
 import { useT } from '../lib/i18n';
 import type { PhotoIssue } from '../lib/photocheck';
@@ -50,6 +51,30 @@ export function SendPreview({ text, items, onSend, onCancel }: { text: string; i
       <div className="row-btns">
         <button className="btn small primary" onClick={onSend} data-testid="send-ai">{t('send_ok')}</button>
         <button className="btn small ghost" onClick={onCancel} data-testid="send-cancel">{t('send_no')}</button>
+      </div>
+    </Modal>
+  );
+}
+
+export type PageChoice = 'new' | 'add' | 'skip';
+
+export function AddedPageWarning({ warning, onChoice }: {
+  warning: PageWarning;
+  onChoice: (choice: PageChoice) => void;
+}) {
+  const t = useT();
+  const duplicate = warning === 'duplicate';
+  const title = t(duplicate ? 'page_duplicate' : 'page_different');
+  const skip = () => onChoice('skip');
+  return (
+    <Modal label={title} testid={`page-${warning}`} onDismiss={skip}>
+      <p className="panel-title">{title}</p>
+      <div className="row-btns">
+        {duplicate
+          ? <button className="btn small primary" onClick={skip} data-testid="page-skip">{t('page_skip')}</button>
+          : <button className="btn small primary" onClick={() => onChoice('new')} data-testid="page-new-scan">{t('new_scan')}</button>}
+        <button className="btn small ghost" onClick={() => onChoice('add')} data-testid="page-add-anyway">{t('page_add_anyway')}</button>
+        {!duplicate && <button className="btn small ghost" onClick={skip} data-testid="page-cancel">{t('cancel')}</button>}
       </div>
     </Modal>
   );

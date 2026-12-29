@@ -1,12 +1,19 @@
 import type { HotelStatus } from './extract/hotel';
-import type { DeadlineCalc, DocType, Lang } from './types';
+import { makeT, STRINGS } from './i18n';
+import type { ActionCard, DeadlineCalc, DocType, Lang, UiLangCode } from './types';
 import { TYPE_LABEL_EXTRA as V1_TYPE_EXTRA } from './templates-v1';
 import { V1_LABEL, V1_NEXT, V1_REPLY } from './templates-v1';
 
 type T = Record<Lang, string>;
 
+function cardStrings(key: 'action_rent' | 'action_lease'): T {
+  const [en, de, fr, es, it, pt] = STRINGS[key];
+  return { en, de, fr, es, it, pt };
+}
+
 export const DOC_TYPE_LABEL: Record<DocType, T> = {
   ...V1_LABEL,
+  rent_notice: { en: "Rent / lease notice", de: "Mitteilung zum Mietverhältnis", fr: "Avis concernant le bail", es: "Aviso de alquiler o arrendamiento", it: "Avviso di locazione", pt: "Aviso de arrendamento" },
   parking_fine: { en: 'Parking / traffic fine', de: 'Park- / Bußgeldbescheid', fr: 'Amende de stationnement / circulation', es: 'Multa de aparcamiento / tráfico', it: 'Multa per sosta / traffico', pt: 'Multa de estacionamento / trânsito' },
   medicine_label: { en: 'Medicine label', de: 'Arzneimittel-Etikett', fr: 'Étiquette de médicament', es: 'Etiqueta de medicamento', it: 'Etichetta di farmaco', pt: 'Rótulo de medicamento' },
   airline_cancellation: { en: 'Airline cancellation', de: 'Flugannullierung', fr: 'Annulation de vol', es: 'Cancelación de vuelo', it: 'Cancellazione volo', pt: 'Cancelamento de voo' },
@@ -30,6 +37,10 @@ const THE_AMOUNT: T = { en: 'the amount', de: 'den Betrag', fr: 'le montant', es
 /** Next action, with a date ({date}) and without. {amount} is always filled (number or generic word). */
 const NEXT: Record<DocType, { withDate: T; noDate: T }> = {
   ...V1_NEXT,
+  rent_notice: {
+    withDate: cardStrings('action_rent'),
+    noDate: cardStrings('action_lease'),
+  },
   parking_fine: {
     withDate: {
       en: 'Pay {amount} by {date} (quote the reference), or contest it in writing before then if you think it is wrong.',
@@ -214,6 +225,7 @@ const UNKNOWN_OWN: { withDate: T; noDate: T } = {
 /** Short reply drafts. {refPart} becomes e.g. " (ref. 12345)" or "". */
 const REPLY: Record<DocType, T> = {
   ...V1_REPLY,
+  rent_notice: { en: "Thank you for the lease notice{refPart}. Please confirm the proposed changes and the deadline for my response.", de: "Vielen Dank für Ihre Mitteilung zum Mietvertrag{refPart}. Bitte bestätigen Sie die vorgeschlagenen Änderungen und die Antwortfrist.", fr: "Merci pour votre avis concernant le bail{refPart}. Merci de confirmer les modifications proposées et le délai de réponse.", es: "Gracias por el aviso de alquiler{refPart}. Confirme los cambios propuestos y el plazo para responder.", it: "Grazie per l’avviso di locazione{refPart}. Vi chiedo di confermare le modifiche proposte e il termine per rispondere.", pt: "Obrigado pelo aviso de arrendamento{refPart}. Peço que confirme as alterações propostas e o prazo de resposta." },
   parking_fine: {
     en: 'Dear Sir or Madam,\nRegarding the notice{refPart}: I am a visitor and do not fully understand it. Could you please confirm the amount due, the payment deadline and how I can pay from abroad?\nKind regards',
     de: 'Sehr geehrte Damen und Herren,\nbezüglich des Bescheids{refPart}: Ich bin Besucher und verstehe ihn nicht vollständig. Könnten Sie mir bitte den fälligen Betrag, die Zahlungsfrist und die Zahlungsmöglichkeiten aus dem Ausland bestätigen?\nMit freundlichen Grüßen',
@@ -296,6 +308,32 @@ export function formatMoney(amount: number, currency: string, lang: string): str
   } catch {
     return `${amount.toFixed(2)} ${currency}`;
   }
+}
+
+export function datedTime(date: string, deadline: { kind?: ActionCard['deadline']['kind']; appointmentTime?: string }): string {
+  return deadline.kind === 'appointment' && deadline.appointmentTime ? date + ' · ' + deadline.appointmentTime : date;
+}
+
+/** Field-specific actions take precedence over a generic document template. */
+export function fieldAction(card: ActionCard, lang: UiLangCode): string | null {
+  const t = makeT(lang);
+  const d = card.deadline;
+  const date = d.value ? datedTime(formatDate(d.value, lang), d) : '';
+  if (date && d.kind === 'appointment') return t('action_attend', { date });
+  if (card.docType.value === 'rent_notice') {
+    return date && card.amount.newRent ? t('action_rent', { date }) : t('action_lease');
+  }
+  const m = card.amount;
+  if (!m.value || (!m.edited && (m.confidence !== 'high' || m.value.alt !== undefined))) return null;
+  const amount = formatMoney(m.value.amount, m.value.currency, lang);
+  if (m.value.amount === 0 && card.docType.value !== 'medicine_label') return t('sum_zero', { amount });
+  if (m.credit && ['unknown', 'utility_bill'].includes(card.docType.value ?? 'unknown')) {
+    return t('action_refund', { amount }) + (date ? ' ' + t('deadline') + ' · ' + date : '');
+  }
+  if (m.fullAmount && date && !m.edited && !d.edited) {
+    return t('sum_discount', { amount, date, full: formatMoney(m.fullAmount, m.value.currency, lang) });
+  }
+  return null;
 }
 
 export function nextActionText(type: DocType, lang: Lang, deadline: string | null, amount: { amount: number; currency: string } | null, docLang?: string | null, status: HotelStatus = 'active'): string {

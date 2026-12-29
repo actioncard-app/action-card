@@ -1,6 +1,15 @@
 // Polish interface strings (informal "ty", as common in Polish apps). NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const pl: Record<Key, string> = {
+  rent_month: "{amount} miesięcznie",
+  action_rent: "Sprawdź proponowane warunki i do {date} odpowiedz pisemnie, czy je przyjmujesz.",
+  action_lease: "Przeczytaj zawiadomienie i sprawdź, czy trzeba odpowiedzieć pisemnie.",
+  dir_none: "Nic do zapłaty",
+  sum_zero: "Do zapłaty {amount}. Nie trzeba płacić. Zachowaj dokument.",
+  sum_rent: "Proponowany czynsz wynosi {amount}. Odpowiedz do {date}.",
+  sum_discount: "Zapłać {amount} do {date}. Później pełna kwota wynosi {full}.",
+  action_attend: "Przyjdź na spotkanie {date} z wymienionymi dokumentami.",
+  action_refund: "Nie płać. Sprawdź na koncie zwrot {amount}.",
   calc_work_one: "dzień roboczy",
   calc_work_few: "dni robocze",
   calc_work_many: "dni roboczych",
@@ -56,6 +65,10 @@ const pl: Record<Key, string> = {
   never_dosing: 'Ta aplikacja nigdy nie doradza w sprawie dawkowania. Przed zażyciem leku skonsultuj się z farmaceutą lub lekarzem.',
   draft_reply: 'Projekt odpowiedzi · {lang}', copy_lang: 'Kopiuj tekst ({lang})', same_reply: 'Ta sama odpowiedź · {lang} (żebyś wiedział(a), co wysyłasz)', copy: 'Kopiuj',
   details: 'Szczegóły', doc_type: 'Rodzaj dokumentu', reference: 'Numer sprawy / referencyjny', full_text: 'Cały tekst odczytany ze zdjęcia', ocr_conf: '(pewność OCR {pct}%)', no_text_found: '(nie znaleziono tekstu)',
+  page_different: "Ta strona wygląda na część innego listu. Rozpocząć nowe skanowanie?",
+  page_duplicate: "Wygląda na to, że to znowu ta sama strona.",
+  page_add_anyway: "Dodaj mimo to",
+  page_skip: "Pomiń",
   save_card: 'Zapisz kartę', saved: 'Zapisano', pdf: 'PDF', export_pdf: 'Eksportuj PDF', new_scan: 'Nowy skan',
   save_error: 'Nie udało się zapisać na tym telefonie ({msg}). Wyeksportuj zamiast tego PDF.', save: 'Zapisz', cancel: 'Anuluj',
   today: 'Dziś', tomorrow: 'Jutro', in_days: 'za {n} dni', day_ago: '1 dzień temu', days_ago: '{n} dni temu',

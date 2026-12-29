@@ -24,6 +24,9 @@ export function parseAmount(raw: string): number | null {
 
 // A bare "no payment" can introduce a collection demand ("no payment received").
 const NO_PAYMENT = phraseRe([
+  'keine zahlung zu leisten',
+  'no requiere pago', 'no requiere ningun pago', 'no tiene que realizar ningun pago',
+  'nulla da pagare', 'nada a pagar',
   'no payment is required', 'no payment is requested', 'no payment required', 'no payment requested', 'no payment needed', 'nothing to pay', 'does not request any payment',
   'keine zahlung erforderlich', 'keine zahlung ist erforderlich', 'keine zahlung notwendig', 'keine zahlung notig', 'keine zahlung verlangt', 'keine zahlung gefordert', 'keine zahlung fallig', 'nichts zu zahlen',
   'aucun paiement requis', "aucun paiement n'est requis", "aucun paiement n'est demande", 'aucun paiement demande', 'aucun paiement necessaire', "aucun paiement n'est necessaire", "aucun paiement n'est exige", 'rien a payer',
@@ -32,10 +35,16 @@ const NO_PAYMENT = phraseRe([
   'nenhum pagamento necessario', 'nenhum pagamento exigido', 'nenhum pagamento e necessario', 'nenhum pagamento solicitado', 'nao e solicitado nenhum pagamento', 'nao e necessario nenhum pagamento', 'nao e exigido nenhum pagamento', 'nao tem de pagar', 'nao precisa de pagar',
 ], '');
 
-export const noPaymentMatch = (text: string) => execBounded(NO_PAYMENT, fold(text).replace(/’/g, "'"));
+// Only accept paid status as a label. Demands can also say "must be paid
+// in full" or "falls Sie bereits bezahlt haben".
+const PAID_LABEL = /(^|\n)(?:paid in full|invoice paid|already paid in full|bereits bezahlt|rechnung bezahlt|facture payee|facture acquittee|factura pagada|fattura pagata|fattura saldata|fatura paga)(?=\s*(?:[.:!-]|\n|$))/;
+export function noPaymentMatch(text: string) {
+  const f = fold(text).replace(/’/g, "'");
+  return execBounded(NO_PAYMENT, f) ?? execBounded(PAID_LABEL, f);
+}
 
 // Shared refund stems for direction, bill actions and QR defaults.
-export const REFUND_CUE = /(?:^|[^a-z])(?:refund|reimburse|repaid|compensation|rembours|indemnisation|erstatt|ruckerstatt|entschadigung|gutschrift|reembols|compensacion|devolucion|rimbors|compensazion|indennizz|devolucao|indemnizacao|compensacao|estorno)/;
+export const REFUND_CUE = /(?:^|[^a-z])(?:guthaben|ruckzahlung|saldo a (?:su |seu )?favor|avoir(?=\s*(?:de |:|[€£$\d]))|credit balance|refund|reimburse|repaid|compensation|rembours|indemnisation|erstatt|ruckerstatt|entschadigung|gutschrift|reembols|compensacion|devolucion|rimbors|compensazion|indennizz|devolucao|indemnizacao|compensacao|estorno)/;
 
 export function paymentRuledOut(card: Pick<ActionCard, 'amount' | 'ocrText' | 'docType'>): boolean {
   const type = card.docType.value;
@@ -57,6 +66,7 @@ const STAKE: Record<DocType, [string, number][]> = {
   broadcast_fee: [['rundfunkbeitrag', 4], ['zu zahlen', 3], ['fallig', 2], ['beitrag', 2], ['licence fee', 4], ['amount due', 4], ['redevance', 4], ['canone', 4], ['contribuicao', 3]],
   parking_fine: [['pronto pago', 4.5], ['reduccion', 4.5], ['reduced', 4.5], ['early payment', 4.5], ['ermaßigt', 4.5], ['ermassigt', 4.5], ['ridotto', 4.5], ['pagamento ridotto', 4.5], ['minoree', 4.5], ['reduite', 4.5], ['desconto', 4.5], ['gesamtbetrag', 4], ['zu zahlen', 3], ['verwarnungsgeld', 3], ['bußgeld', 2], ['bussgeld', 2], ['amount due', 4], ['total due', 4], ['penalty', 3], ['fine', 2], ['montant', 3], ['amende', 3], ['a payer', 3], ['importe', 3], ['multa', 3], ['importo', 3], ['sanzione', 3], ['da pagare', 3], ['coima', 3], ['valor a pagar', 4], ['total a pagar', 4], ['totale da pagare', 4], ['montant a payer', 4]],
   hotel_cancellation: [['penale', 4], ['penalty', 4], ['cancellation fee', 4], ['cancellation charge', 4], ['will be charged', 3], ['charged', 2], ['addebitata', 3], ['addebitato', 3], ['frais d\'annulation', 4], ['facture', 3], ['facturee', 3], ['sera facturee', 3], ['facturer', 2], ['gastos de cancelacion', 4], ['penalizacion', 4], ['se cobrara', 3], ['stornogebuhr', 4], ['stornokosten', 4], ['berechnet', 2], ['taxa de cancelamento', 4], ['penalizacao', 4], ['sera cobrado', 3]],
+  rent_notice: [],
   rental_move_in: [['fianza', 4], ['deposit', 4], ['security deposit', 4], ['kaution', 4], ['mietkaution', 4], ['depot de garantie', 4], ['caution', 4], ['deposito cauzionale', 4], ['cauzione', 4], ['caucao', 4], ['deposito', 3]],
   airline_cancellation: [['refund', 3], ['full refund', 4], ['erstattung', 3], ['ruckerstattung', 3], ['remboursement', 3], ['reembolso', 3], ['rimborso', 3], ['compensation', 2], ['entschadigung', 2], ['indemnisation', 2], ['compensacion', 2], ['compensazione', 2], ['indemnizacao', 2]],
   visa_entry: [['fee', 3], ['visa fee', 4], ['gebuhr', 3], ['visumgebuhr', 4], ['frais', 3], ['timbre fiscal', 4], ['droit de visa', 4], ['tasa', 3], ['tasas', 3], ['tassa', 3], ['diritti consolari', 4], ['taxa', 3], ['taxa consular', 4], ['emolumentos', 3]],
@@ -149,13 +159,25 @@ export function findAmounts(text: string): Cand[] {
   return scanAmounts(text).filter(c => !c.credit);
 }
 
-const HISTORICAL = /\b(?:previous (?:amount|balance|total)|(?:last|previous|prior) payment|(?:letzte|vorherige) zahlung|(?:dernier paiement|paiement precedent)|(?:ultimo|anterior) pago|pago anterior|ultimo pagamento|pagamento (?:anterior|precedente))\b/;
+const HISTORICAL = /\b(?:previous (?:amount|balance|total|credit|refund)|saldo anterior|solde precedent|vorheriges guthaben|credito precedente|(?:last|previous|prior) payment|(?:letzte|vorherige) zahlung|(?:dernier paiement|paiement precedent)|(?:ultimo|anterior) pago|pago anterior|ultimo pagamento|pagamento (?:anterior|precedente))\b/;
 const BALANCE = /\b(?:balance|amount due|saldo|solde|kontostand|rechnungsbetrag|betrag|montant|importe|importo|valor)\b/;
 
-export function findMoney(text: string, docType: DocType): ActionCard['amount'] {
+// Look for the label belonging to the amount, not a heading above a
+// consumption table. A past payment with a minus sign is not a refund.
+const CREDIT_LABEL = /\b(?:credit balance|credit due to you|refund|guthaben|gutschrift|ruckzahlung|erstattungsbetrag|erstattung|avoir|remboursement|solde crediteur|saldo a (?:su |seu )?favor|reembolso|devolucion|rimborso|saldo a credito|devolucao)\b(?:\s+(?:of|von|uber|de|di|da|do|del|in hohe von|a seu favor|a su favor|du montant de|prevu|total|net))?[\s:()−-]*$/;
+const CREDIT_AFTER = /^\s*(?:will be (?:refunded|credited) to you|wird ihnen (?:erstattet|gutgeschrieben)|vous sera rembourse|sera reembolsado|le sera devuelto|sara rimborsato|sera devolvido)/;
+const ZERO_DUE = /\b(?:amount due|balance due|total due|to pay|zu zahlen|zahlbetrag|rechnungsbetrag|restbetrag|a payer|solde du|a regler|a pagar|pendiente|da pagare|dovuto|em divida)\b/;
+const NEW_RENT = /\b(?:new (?:monthly )?rent|neue (?:monatliche )?(?:miete|kaltmiete)|neue monatsmiete|nouveau loyer|nuevo alquiler|nueva renta|nuovo (?:canone|affitto)|nova renda)\b/;
+const MONTHLY = /\b(?:monthly|per month|monatlich\w*|pro monat|monatsmiete|mensuel\w*|par mois|mensual|al mes|mensile|al mese|mensal|por mes)\b/;
+const REDUCED = /\b(?:reduced (?:to|amount|fine)|early[- ]payment|discount(?:ed)?|skonto|erma[ßs]s?igt\w*|amende minoree|montant reduit|pronto pago|descuento|reduccion|(?:importe|pago) reducido|misura ridott[ao]|(?:importo|pagamento) ridotto|pagamento voluntario|reducao|desconto)\b/;
+const FULL = /\b(?:full (?:amount|fine|price)|regular amount|voller betrag|gesamtbetrag|bussgeld|bußgeld|amende forfaitaire|montant normal|importe (?:completo|integro|total)|importo (?:intero|pieno)|valor (?:integral|total))\b/;
+
+export function findMoney(text: string, docType: DocType, deadline?: string | null): ActionCard['amount'] {
   const cands = scanAmounts(text);
   if (!cands.length) return { value: null, snippet: null, confidence: null };
   const f = foldDoc(text);
+  const bill = docType === 'utility_bill' || docType === 'unknown';
+  const paid = bill && !!noPaymentMatch(text);
   const scored = cands.map((c, i) => {
     const prevEnd = i > 0 ? cands[i - 1].end : 0;
     const win = Math.min(80, c.start - prevEnd);
@@ -177,9 +199,29 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
       score = Math.max(score, 3);
       close = true;
     }
+    const context = f.slice(Math.max(prevEnd, c.start - 100), c.start).replace(/\s+/g, ' ');
+    const tail = f.slice(c.end, Math.min(cands[i + 1]?.start ?? f.length, c.end + 70)).replace(/\s+/g, ' ');
+    const credit = bill && c.amount > 0 && (CREDIT_LABEL.test(context) || CREDIT_AFTER.test(tail)
+      || (c.credit && ZERO_DUE.test(label)));
+    const settled = c.amount === 0 && (ZERO_DUE.test(label) || (paid && cands.length === 1));
+    const newRent = docType === 'rent_notice' && (NEW_RENT.test(context)
+      || /\b(?:rent (?:will )?(?:increase[sd]?|rise[sd]?) to|miete (?:erhoht sich|steigt) auf|loyer (?:passe|porte) a|alquiler (?:sube|aumenta) a|canone passa a|renda passa para)\s*$/.test(context));
+    // A discount in currency can be the saving itself. Require evidence
+    // of a payable reduced price, with a date, before overriding totals.
+    const early = REDUCED.test(context) || /^\s*(?:with (?:an? )?early payment discount|if paid (?:within|by)|bei zahlung bis|por pronto pago)/.test(tail)
+      || (/\bverwarnungsgeld\b/.test(context) && /^\s*(?:bei zahlung )?(?:bis|innerhalb)/.test(tail))
+      || (/\bentro \d+ giorni\b/.test(context) && /-\d+\s*%/.test(context));
+    const reduced = !!deadline && (bill || docType === 'parking_fine') && !paid && !c.credit && c.amount > 0
+      && early && !FULL.test(context) && !/\b(?:discount|descuento|skonto|reduction|desconto)(?: (?:of|de|von))?\s*:?\s*$/.test(context);
+    const full = FULL.test(context);
+    const specific = credit || newRent || reduced || settled;
+    if (specific) {
+      score = 7;
+      close = true;
+    }
     const historical = HISTORICAL.test(label);
     if (historical) score -= 5;
-    return { c, score, cueStart, close, historical };
+    return { c, score, cueStart, close, historical, specific, credit, newRent, reduced, full };
   });
   // Implausible picks: "1" / "$1" without decimals and without a strong cue is almost always OCR junk.
   const usable = scored.filter((x) => x.score >= 3 || x.c.amount >= 2 || (x.c.amount > 0 && x.c.decimals));
@@ -206,10 +248,10 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
   // Itemised tables: a line labelled "Total"/"Gesamtbetrag"/... whose amount is the exact sum of the amounts
   // listed directly above it is what has to be paid, unless the top pick is a deposit/penalty AND the text never
   // refers to the total elsewhere ("el total a pagar debe abonarse...").
-  const tot = totalOverride(text, f, cands, top.c, docType, top.score);
+  const tot = !top.specific && totalOverride(text, f, cands, top.c, docType, top.score);
   if (tot) { top = scored.find((x) => x.c === tot)!; forceLow = false; notes.length = 0; }
   // A "Total" line below the pick whose amount could not be read: the pick is probably just one row of the table.
-  else if (unreadableTotalBelow(f, cands, top.c)) { forceLow = true; notes.push('A total line below this amount could not be read; the total may be different.'); }
+  else if (!top.specific && unreadableTotalBelow(f, cands, top.c)) { forceLow = true; notes.push('A total line below this amount could not be read; the total may be different.'); }
   // A hyphen that joins a range or a following date ("$10-$20", "$50.00 - 12/12/2026") is not a credit sign.
   const before = f.slice(f.lastIndexOf('\n', top.c.start - 1) + 1, top.c.start).trimEnd();
   const after = f.slice(top.c.end).split('\n', 1)[0].trimStart();
@@ -226,6 +268,11 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
     if (agrees) { top = { ...top, c: { ...top.c, amount: m, maybeNoDecimal: undefined, decimals: true } }; crossChecked = true; }
     else { alt = m; notes.push(`Check the letter: the decimal point may be missing. It is either ${m.toFixed(2)} or ${top.c.amount}.`); }
   }
+  // Never calculate an unprinted price. Prefer a labelled ordinary fine
+  // over a subsequent late penalty, and avoid guessing among other rows.
+  const larger = usable.filter(x => !x.historical && !x.c.credit && x.c.currency === top.c.currency
+    && x.c.amount > top.c.amount && !x.c.maybeNoDecimal && !x.c.lostDecimal);
+  const full = top.reduced && (larger.find(x => x.full) ?? (larger.length === 1 && usable.length === 2 && docType === 'parking_fine' ? larger[0] : undefined));
   const runner = usable.find((x) => x !== top);
   let confidence: Confidence = top.score >= 3 && top.close ? 'high' : top.score >= 1.5 ? 'medium' : 'low';
   if (runner && runner.score >= top.score - 0.3 && runner.c.amount !== top.c.amount) confidence = confidence === 'high' ? 'medium' : 'low';
@@ -236,7 +283,9 @@ export function findMoney(text: string, docType: DocType): ActionCard['amount'] 
   const note = notes.length ? notes.join(' ') : top.score < 1.5 ? 'Amount found, but no wording nearby says it is what you owe or risk.' : scored.length > 1 ? `${scored.length} amounts found in the document; check this is the right one.` : undefined;
   return {
     value: alt !== undefined ? { amount: top.c.amount, currency: top.c.currency, alt } : { amount: top.c.amount, currency: top.c.currency },
-    ...(top.c.credit && { credit: true }),
+    ...((top.c.credit || top.credit) && { credit: true }),
+    ...(top.newRent && { newRent: true, monthly: MONTHLY.test(f) }),
+    ...(full && { fullAmount: full.c.amount }),
     snippet: snippetFor(text, top.c.start, top.c.end, top.cueStart),
     confidence,
     note,

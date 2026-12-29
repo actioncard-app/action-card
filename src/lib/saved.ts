@@ -5,11 +5,17 @@ import { typeLabelUi } from './templates';
 
 export type DashboardFilter = 'all' | 'needs_action' | 'waiting' | 'done';
 
-/** Legacy cards without an explicit status default cleanly to 'action_required'. */
-export const cardStatus = (card: Pick<ActionCard, 'status'>): CardStatus => card.status ?? 'action_required';
+// Explicit user choices win, including after edits or adding a page.
+type StatusFields = Pick<ActionCard, 'status' | 'amount' | 'docType' | 'deadline'>;
+export const cardStatus = (card: Partial<StatusFields>): CardStatus => {
+  if (card.status) return card.status;
+  if (card.amount?.value?.amount === 0 && card.amount.confidence === 'high'
+    && card.docType?.value === 'utility_bill' && !card.deadline?.value) return 'resolved';
+  return 'action_required';
+};
 
 /** Paid and resolved cards are complete and must never show as overdue. */
-export const isCardDone = (card: Pick<ActionCard, 'status'>): boolean => {
+export const isCardDone = (card: Partial<StatusFields>): boolean => {
   const st = cardStatus(card);
   return st === 'paid' || st === 'resolved';
 };

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { addPage, classifyAddedPage, extractPages } from '../src/lib/pages';
 import assert from 'node:assert/strict';
 import { digitalPdf } from './digital-pdf.mjs';
 import { spawnSync } from 'node:child_process';
@@ -36,6 +38,13 @@ try {
     const pro = await pdfToPages(new Blob([digitalPdf(11)]), undefined, 10);
     assert.equal(pro.total, 11);
     assert.equal(pro.pages.length, 10);
+    const inkasso = await pdfToPages(new Blob([readFileSync(new URL('../test-docs/pdf/digital_inkasso_2pages.pdf', import.meta.url))]));
+    const [first, second] = inkasso.pages.map(p => ({ text: p.text!, confidence: 100 }));
+    const main = extractPages([first], 'en', null);
+    assert.equal(classifyAddedPage(main, second), null);
+    const combined = addPage(main, second, null);
+    assert.equal(combined.deadline.value, '2026-10-27');
+    assert.equal(combined.amount.value?.amount, 186.4);
     Reflect.deleteProperty(globalThis, 'document');
   }
   const { promise, resolve } = Promise.withResolvers<number>();

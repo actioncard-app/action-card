@@ -114,11 +114,20 @@ const KW: Record<Exclude<DocType, 'unknown'>, [string, number][]> = {
     ['gentili genitori', 3], ['gita scolastica', 3], ['uscita didattica', 3], ['scuola', 2], ['genitori', 1], ['alunno', 1], ['alunni', 1], ['insegnante', 1], ['autorizzazione', 1],
     ['encarregado de educacao', 3], ['encarregados de educacao', 3], ['visita de estudo', 3], ['escola', 2], ['aluno', 1], ['alunos', 1], ['professor', 1], ['autorizacao', 1],
   ],
+  rent_notice: [
+    ['rent increase', 4], ['lease renewal', 4], ['landlord notice', 4], ['new rent', 3], ['landlord', 2], ['notice from your landlord', 4],
+    ['mieterhohung', 4], ['nebenkostenabrechnung', 4], ['neue miete', 3], ['vermieter', 2],
+    ['revision de loyer', 4], ['revision du loyer', 4], ['augmentation de loyer', 4], ['augmentation du loyer', 4], ['nouveau loyer', 3], ['conge', 1], ['conge du bailleur', 4], ['renouvellement du bail', 4], ['bailleur', 2],
+    ['actualizacion del alquiler', 4], ['actualizacion de la renta', 4], ['subida de alquiler', 4], ['subida del alquiler', 4], ['nuevo alquiler', 3], ['notificacion del arrendador', 4],
+    ['adeguamento canone', 4], ['adeguamento del canone', 4], ['aumento affitto', 4], ["aumento dell'affitto", 4], ['nuovo canone', 3],
+    ['atualizacao da renda', 4], ['aumento da renda', 4], ['nova renda', 3], ['senhorio', 2],
+  ],
   rental_move_in: [
-    ['tenancy', 3], ['tenant', 2], ['landlord', 2], ['security deposit', 3], ['inventory', 2], ['move-in', 3], ['lease', 2], ['check-in report', 3],
+    ['acta de entrega', 4], ['move-in inspection', 4], ['auto de entrega', 3],
+    ['tenancy', 3], ['tenant', 2], ['landlord', 2], ['security deposit', 3], ['inventory', 3], ['move-in', 3], ['lease', 2], ['check-in report', 3],
     ['mietvertrag', 3], ['mieter', 2], ['vermieter', 2], ['kaution', 3], ['ubergabeprotokoll', 3], ['wohnungsubergabe', 3], ['zahlerstand', 2],
-    ['etat des lieux', 3], ['depot de garantie', 3], ['locataire', 2], ['bailleur', 2], ['bail', 2], ['inventaire', 2],
-    ['arrendatario', 3], ['arrendador', 3], ['arrendamiento', 3], ['fianza', 3], ['inventario', 2], ['entrega de llaves', 3], ['inquilino', 2], ['alquiler', 2], ['inmueble', 2], ['vivienda', 1], ['contadores', 1],
+    ['etat des lieux', 3], ['depot de garantie', 3], ['locataire', 2], ['bailleur', 2], ['bail', 2], ['inventaire', 3],
+    ['arrendatario', 3], ['arrendador', 3], ['arrendamiento', 3], ['fianza', 3], ['inventario', 3], ['entrega de llaves', 3], ['inquilino', 2], ['alquiler', 2], ['inmueble', 2], ['vivienda', 1], ['contadores', 1],
     ['contratto di locazione', 3], ['locatore', 2], ['conduttore', 2], ['deposito cauzionale', 3], ['verbale di consegna', 3], ['caparra', 2],
     ['contrato de arrendamento', 3], ['senhorio', 3], ['arrendatario', 3], ['caucao', 3], ['vistoria', 2], ['inquilino', 2],
   ],
@@ -166,6 +175,14 @@ export function detectDocType(text: string): Field<DocType> & { scores: Record<s
       if (/(?:^|[^a-z])(exp|scad|cad|val|verw\.?\s*bis|verwendbar bis)\.?\s*:?\s*\d{2}\s*[\/.-]\s*(\d{4}|\d{2})(?![\/.\-]?\d)/.test(f)) s += 3;
     }
     scores[type] = Math.round(s * 10) / 10;
+  }
+  // Landlord and tenant vocabulary is shared. An inspection title is
+  // stronger evidence than a reference to a rent change in the form.
+  const inspection = /\b(?:move-in|inventory|check-in report|ubergabeprotokoll|wohnungsubergabe|etat des lieux|inventaire|inventario|acta de entrega|entrega de llaves|verbale di consegna|vistoria|auto de entrega|entrega das chaves)\b/.test(plain);
+  if (inspection) scores.rent_notice = 0;
+  else if (scores.rent_notice >= 3 || (scores.rent_notice && scores.rental_move_in >= 3)) {
+    scores.rent_notice += scores.rental_move_in;
+    scores.rental_move_in = 0;
   }
   const ranked = Object.keys(scores).sort((a, b) => scores[b] - scores[a]);
   const [best, second] = ranked;

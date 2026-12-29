@@ -96,6 +96,11 @@ const STEPS: Record<DocType, Step[]> = {
     { n: ['Put any event dates in your calendar.', 'Tragen Sie Termine in Ihren Kalender ein.', 'Notez les dates des événements dans votre agenda.', 'Anote las fechas en su calendario.', 'Segna le date degli eventi nel calendario.', 'Anote as datas dos eventos no seu calendário.'] },
     { n: ['Ask the teacher or school office if anything is unclear.', 'Fragen Sie die Lehrkraft oder das Sekretariat, wenn etwas unklar ist.', "Demandez à l'enseignant ou au secrétariat si quelque chose n'est pas clair.", 'Pregunte al profesor o a la secretaría si algo no está claro.', "Chiedi all'insegnante o alla segreteria se qualcosa non è chiaro.", 'Pergunte ao professor ou à secretaria se algo não estiver claro.'] },
   ],
+  rent_notice: [
+    { n: ['Compare the notice with your lease.', 'Vergleichen Sie die Mitteilung mit Ihrem Mietvertrag.', 'Comparez l’avis à votre bail.', 'Compare el aviso con su contrato.', 'Confronta l’avviso con il contratto.', 'Compare o aviso com o contrato.'] },
+    { n: ['Check the effective date and any reply deadline.', 'Prüfen Sie Beginn und Antwortfrist.', 'Vérifiez la date d’effet et le délai de réponse.', 'Compruebe la fecha de entrada en vigor y el plazo de respuesta.', 'Verifica la decorrenza e il termine per rispondere.', 'Verifique a data de início e o prazo de resposta.'] },
+    KEEP,
+  ],
   rental_move_in: [
     { n: ['Check every room and take dated photos of any damage.', 'Prüfen Sie jeden Raum und fotografieren Sie Schäden mit Datum.', 'Vérifiez chaque pièce et photographiez les dégâts avec la date.', 'Revise cada habitación y haga fotos con fecha de cualquier daño.', 'Controlla ogni stanza e fotografa con data eventuali danni.', 'Verifique cada divisão e tire fotos com data de qualquer dano.'] },
     { n: ['Write down defects that are not on the list.', 'Notieren Sie Mängel, die nicht in der Liste stehen.', 'Notez les défauts qui ne figurent pas sur la liste.', 'Anote los desperfectos que no aparecen en la lista.', "Annota i difetti che non sono nell'elenco.", 'Anote os defeitos que não estão na lista.'] },
@@ -138,6 +143,8 @@ export function stepsFor(card: ActionCard): string[] {
     else if (date) steps[2] = CHECK_REQUEST[L].replace('{date}', date);
     return steps;
   }
+  if (card.deadline.kind === 'appointment' && date) return [STEPS.visa_entry[0].n[IDX[L]], card.nextAction.text];
+  if (type === 'utility_bill' && card.amount.value?.amount === 0) return [STEPS.utility_bill[0].n[IDX[L]], card.nextAction.text];
   const list = STEPS[paymentRuledOut(card) ? 'unknown' : type];
   return list.map((s) => (date && s.d ? s.d[IDX[L]].split('{date}').join(date) : s.n[IDX[L]]));
 }

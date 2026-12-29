@@ -1,6 +1,15 @@
 // Persian (Farsi) interface strings (right-to-left). Formal "شما". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const fa: Record<Key, string> = {
+  rent_month: "ماهانه {amount}",
+  action_rent: "شرایط پیشنهادی را بررسی کنید و تا {date} پذیرش یا رد آن را کتبی اطلاع دهید.",
+  action_lease: "اطلاعیه اجاره را بخوانید و بررسی کنید که آیا پاسخ کتبی لازم است.",
+  dir_none: "نیازی به پرداخت نیست",
+  sum_zero: "مبلغ بدهی {amount} است. نیازی به پرداخت نیست. سند را نگه دارید.",
+  sum_rent: "اجاره پیشنهادی {amount} است. تا {date} پاسخ دهید.",
+  sum_discount: "تا {date} مبلغ {amount} را بپردازید. پس از آن مبلغ کامل {full} است.",
+  action_attend: "در تاریخ {date} با مدارک ذکرشده در قرار حاضر شوید.",
+  action_refund: "نیازی به پرداخت نیست. حساب بانکی را برای بازگشت {amount} بررسی کنید.",
   calc_work_one: "روز کاری",
   calc_work_few: "روز کاری",
   calc_work_many: "روز کاری",
@@ -61,6 +70,10 @@ const fa: Record<Key, string> = {
   draft_reply: "پیش‌نویس پاسخ · {lang}", copy_lang: "کپی متن {lang}", same_reply: "همان پاسخ · {lang} (تا بدانید چه می‌فرستید)", copy: "کپی",
   details: "جزئیات", doc_type: "نوع مدرک", reference: "شماره‌ی مرجع / پرونده", full_text: "کل متن خوانده‌شده از عکس",
   ocr_conf: "(اطمینان OCR {pct}٪)", no_text_found: "(متنی پیدا نشد)",
+  page_different: "به نظر می‌رسد این صفحه متعلق به نامه دیگری است. اسکن جدیدی شروع شود؟",
+  page_duplicate: "به نظر می‌رسد همان صفحه را دوباره اسکن کرده‌اید.",
+  page_add_anyway: "در هر صورت اضافه کن",
+  page_skip: "رد شدن",
   save_card: "ذخیره‌ی کارت", saved: "ذخیره شد", pdf: "PDF", export_pdf: "خروجی PDF", new_scan: "اسکن جدید",
   save_error: "روی این گوشی ذخیره نشد ({msg}). به‌جای آن PDF بگیرید.",
   save: "ذخیره", cancel: "لغو", today: "امروز", tomorrow: "فردا", in_days: "{n} روز دیگر", day_ago: "۱ روز پیش", days_ago: "{n} روز پیش",

@@ -21,7 +21,7 @@ export function SummaryBox({ card, typeLabel, date, money }: { card: ActionCard;
   const ul = useLang();
   // mid-sentence: lower-case the label's first letter ("a tax office letter"), except German nouns and acronyms ("TV")
   const type = ul !== 'de' && /^\p{Lu}\p{Ll}/u.test(typeLabel) ? typeLabel[0].toLocaleLowerCase(ul) + typeLabel.slice(1) : typeLabel;
-  const [a, b] = summaryParts(card, { date, money, type, lang: langName(card.docLanguage.value, ul) });
+  const [a, b] = summaryParts(card, { ui: ul, date, money, type, lang: langName(card.docLanguage.value, ul) });
   return (
     <section className="plain-summary" data-testid="plain-summary" aria-label={t('sum_title')}>
       <p><strong>{t('sum_title')}:</strong> <span data-testid="sum-1" data-key={a.key}>{t(a.key, a.vars)}</span> <span data-testid="sum-2" data-key={b.key}>{t(b.key, b.vars)}</span></p>

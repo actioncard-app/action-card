@@ -1,6 +1,15 @@
 // Russian interface strings (formal "вы"). NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const ru: Record<Key, string> = {
+  rent_month: "{amount} в месяц",
+  action_rent: "Изучите условия и до {date} письменно сообщите, согласны ли вы.",
+  action_lease: "Прочитайте уведомление об аренде и проверьте, нужен ли письменный ответ.",
+  dir_none: "Платить не нужно",
+  sum_zero: "К оплате {amount}. Платить не нужно. Сохраните документ.",
+  sum_rent: "Предлагаемая аренда — {amount}. Ответьте до {date}.",
+  sum_discount: "Заплатите {amount} до {date}. Затем полная сумма составит {full}.",
+  action_attend: "Придите на приём {date} с указанными документами.",
+  action_refund: "Платить не нужно. Проверьте возврат {amount} на банковский счёт.",
   calc_work_one: "рабочий день",
   calc_work_few: "рабочих дня",
   calc_work_many: "рабочих дней",
@@ -56,6 +65,10 @@ const ru: Record<Key, string> = {
   never_dosing: 'Это приложение никогда не даёт советов по дозировке. Перед приёмом любого лекарства проконсультируйтесь с фармацевтом или врачом.',
   draft_reply: 'Черновик ответа · {lang}', copy_lang: 'Скопировать текст ({lang})', same_reply: 'Тот же ответ · {lang} (чтобы вы знали, что отправляете)', copy: 'Копировать',
   details: 'Подробности', doc_type: 'Тип документа', reference: 'Номер дела / ссылка', full_text: 'Весь текст, прочитанный с фото', ocr_conf: '(точность OCR {pct}%)', no_text_found: '(текст не найден)',
+  page_different: "Похоже, эта страница из другого письма. Начать новое сканирование?",
+  page_duplicate: "Похоже, вы снова отсканировали ту же страницу.",
+  page_add_anyway: "Всё равно добавить",
+  page_skip: "Пропустить",
   save_card: 'Сохранить карточку', saved: 'Сохранено', pdf: 'PDF', export_pdf: 'Экспорт в PDF', new_scan: 'Новое сканирование',
   save_error: 'Не удалось сохранить на этом телефоне ({msg}). Экспортируйте PDF.', save: 'Сохранить', cancel: 'Отмена',
   today: 'Сегодня', tomorrow: 'Завтра', in_days: 'через {n} дн.', day_ago: '1 день назад', days_ago: '{n} дн. назад',

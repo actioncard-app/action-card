@@ -163,7 +163,7 @@ const EXPIRY_CUES = [
   'valido fino al', 'fine contratto', 'valido ate', 'fim do contrato',
   'exp', 'expiry', 'expiry date', 'use by', 'use before', 'best before', 'verwendbar bis', 'verw. bis', 'verw bis', 'haltbar bis', 'verfall', 'a utiliser avant', 'utiliser avant', 'peremption', 'date de peremption', 'cad', 'caducidad', 'fecha de caducidad', 'scad', 'scadenza', 'da usare entro', 'val', 'validade', 'prazo de validade', 'usar antes de'];
 const WEAK_APPT_CUES = ['el dia', 'il giorno', 'o dia', 'le jour', 'on the day', 'am tag'];
-const APPOINTMENT_CUES = ['appointment', 'interview', 'scheduled for', 'termin', 'vorsprache', 'rendez-vous', 'convocation', 'cita', 'cita previa', 'appuntamento', 'colloquio', 'marcada para', 'entrevista', 'agendado para', 'agendada para'];
+const APPOINTMENT_CUES = ['agendamento', 'marcacao', 'appointment', 'interview', 'scheduled for', 'termin', 'vorsprache', 'rendez-vous', 'convocation', 'cita', 'cita previa', 'appuntamento', 'colloquio', 'marcada para', 'entrevista', 'agendado para', 'agendada para'];
 const NEGATIVE_CUES = [
   'tatzeit', 'tattag', 'tatdatum', 'datum des bescheids', 'bescheiddatum', 'ausgestellt', 'ausgestellt am', 'ausstellungsdatum', 'datum', 'geburtsdatum', 'geboren', 'abflug', 'ankunft', 'anreise', 'abreise', 'einzug',
   'date of issue', 'issued', 'issued on', 'date of birth', 'born', 'departure', 'arrival', 'check-in', 'check-out', 'move-in date', 'offence date', 'date of offence', 'dated', 'date',
@@ -185,9 +185,19 @@ function prox(dist: number): number {
   return 0.25;
 }
 
-export interface DeadlineResult { field: Field<string> & { kind: DeadlineKind; calc?: DeadlineCalc }; seen: DateSeen[]; others: OtherDeadline[] }
+export interface DeadlineResult { field: ActionCard['deadline']; seen: DateSeen[]; others: OtherDeadline[] }
 
-function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[], cancelled: boolean): { field: Field<string> & { kind: DeadlineKind }; score: number; seen: DateSeen[] } {
+// Read only the time attached to this date, never office hours elsewhere on the page.
+function appointmentTime(tail: string) {
+  const match = /^[\s,;|/-]*(?:(?:time|uhrzeit|hora|heure|ora|orario|at|um|a las|a|alle|as)\s*:?\s*)?([01]?\d|2[0-3])\s*[:h.]\s*([0-5]\d)(?!\.\d)\s*(am|pm)?\b/.exec(tail);
+  if (!match) return;
+  const [, hour, minute, meridian] = match;
+  if (meridian && (+hour > 12 || !+hour)) return;
+  const value = pad(meridian ? +hour % 12 + (meridian === 'pm' ? 12 : 0) : +hour) + ':' + minute;
+  return { value, length: match[0].length };
+}
+
+function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[], cancelled: boolean): { field: ActionCard['deadline']; score: number; seen: DateSeen[] } {
   const f = digitFix(foldDoc(text));
   const ls = lines(text);
   const byDate = new Map<DateCand, DateSeen>(cands.map(c => [c, { iso: c.iso, snippet: snippetFor(text, c.start, c.end), precision: c.precision }]));
@@ -198,7 +208,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
   }
   if (!cands.length) return notFound;
 
-  type Scored = { c: DateCand; score: number; kind: DeadlineKind; cueStart?: number; dist: number; cue?: string };
+  type Scored = { c: DateCand; score: number; kind: DeadlineKind; cueStart?: number; dist: number; cue?: string; time?: ReturnType<typeof appointmentTime> };
   const scored: Scored[] = cands.map((c, i) => {
     // only look back to the previous date (a cue before an earlier date belongs to that date)
     const prevEnd = i > 0 ? cands[i - 1].end : 0;
@@ -221,7 +231,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
       const s = (docType === 'visa_entry' ? 1.2 : 0.8) * prox(ap.dist);
       if (s > best.score) best = { c, score: s, kind: 'appointment', cueStart: ap.start, dist: ap.dist, cue: ap.cue };
     }
-    if (wa) {
+    if (wa && (ap || docType === 'visa_entry')) {
       const s = (docType === 'visa_entry' ? 0.9 : 0.6) * prox(wa.dist);
       if (s > best.score) best = { c, score: s, kind: 'appointment', cueStart: wa.start, dist: wa.dist, cue: wa.cue };
     }
@@ -230,10 +240,26 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     // letter dateline like "Lyon, le 25 septembre 2026" / "Lisboa, 01 de outubro de 2026"
     const li = ls[lineAt(ls, c.start)];
     if (/^\s*[A-ZÀ-Ý][\p{L}\- ]{1,30},\s*(le|den|am|il)?\s*$/u.test(text.slice(li.start, c.start))) best.score -= 2;
+    // A heading can own a labelled date on the next line. Do not let it
+    // reach across another date or absorb labels like "Date of birth".
+    const heading = nearestCueBefore(f, c.start, reAppt, context.length);
+    if (heading && !dl && !ex && c.precision === 'day') {
+      const time = appointmentTime(f.slice(c.end, c.end + 45));
+      const gap = f.slice(heading.start + heading.cue.length, c.start);
+      const labelled = /^[\s:|/-]*(?:datum|date|fecha|data)\s*:\s*(?:[a-z-]+,?\s*)?$/.test(gap);
+      if (labelled || (ap && best.kind === 'appointment' && best.score > 0 && time)) {
+        best = { c, score: time ? 2.9 : 2.4, kind: 'appointment', cueStart: heading.start, dist: heading.dist, time };
+      }
+    }
     // month-only dates are only plausible as expiry dates
     if (c.precision === 'month' && best.kind !== 'expiry') best.score -= 1.5;
     if (c.ambiguous) best.score -= 0.3;
-    byDate.get(c)!.kind = best.kind;
+    const seenDate = byDate.get(c)!;
+    seenDate.kind = best.kind;
+    if (best.time) {
+      seenDate.appointmentTime = best.time.value;
+      seenDate.snippet = snippetFor(text, c.start, c.end + best.time.length, best.cueStart);
+    }
     return best;
   });
 
@@ -254,9 +280,10 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
   return {
     field: {
       value: top.c.iso,
-      snippet: snippetFor(text, top.c.start, top.c.end, top.cueStart),
+      snippet: snippetFor(text, top.c.start, top.c.end + (top.time?.length ?? 0), top.cueStart),
       confidence,
       kind: top.kind,
+      appointmentTime: top.time?.value,
       note: notes.join(' ') || undefined,
     },
     seen,
@@ -265,11 +292,16 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
 }
 
 export function selectDeadline(d: OtherDeadline): ActionCard['deadline'] {
-  return { value: d.iso, kind: d.kind, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', selected: true };
+  return { value: d.iso, kind: d.kind, appointmentTime: d.appointmentTime, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', selected: true };
 }
 
 export function findDeadline(text: string, docType: DocType, docLang: string | null, repairYears = true): DeadlineResult {
   const cands = findDates(text, { repairYears, englishUS: (docLang === 'en' || !docLang) && usesUsDates(text) });
+  // Numeric dates in these rule languages conventionally use day first.
+  // Keep the ambiguity warning for English and unidentified documents.
+  if (docLang && ['de', 'fr', 'es', 'it', 'pt'].includes(docLang)) {
+    for (const c of cands) c.ambiguous = false;
+  }
   const cancelled = docType === 'hotel_cancellation' && hotelStatus(text) !== 'active';
   const abs = findAbsoluteDeadline(text, docType, cands, cancelled);
   if (cancelled) {
@@ -286,7 +318,7 @@ export function findDeadline(text: string, docType: DocType, docLang: string | n
   const sorted = [...rel].sort((a, b) => (a.iso ? 0 : 1) - (b.iso ? 0 : 1) || (a.iso ?? '').localeCompare(b.iso ?? ''));
   const main = sorted[0];
   for (const r of sorted.slice(1)) others.push({ iso: r.iso, kind: 'deadline', snippet: r.calc.ruleSnippet, calc: r.calc, note: r.note || undefined });
-  if (abs.field.value) others.push({ iso: abs.field.value, kind: abs.field.kind, snippet: abs.field.snippet ?? '', note: abs.field.note });
+  if (abs.field.value) others.push({ iso: abs.field.value, kind: abs.field.kind, appointmentTime: abs.field.appointmentTime, snippet: abs.field.snippet ?? '', note: abs.field.note });
   const snippet = main.calc.base ? `${main.calc.ruleSnippet}  ‖  ${main.calc.base.snippet}` : main.calc.ruleSnippet;
   return {
     field: { value: main.iso, snippet, confidence: main.confidence, kind: 'deadline', calc: main.calc, note: main.note || undefined },

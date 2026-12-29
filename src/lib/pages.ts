@@ -2,7 +2,12 @@
 // re-extracted from the combined text. Values the user edited are kept. Snippets are mapped back to their page.
 import type { ActionCard, Lang, PageText, ReadLang } from './types';
 import { extractRules, regenerateActions } from './extract';
-import { cleanOcr } from './extract/normalize';
+import { detectLanguage } from './extract/language';
+import { detectExtraStrong } from './extract/script';
+import { detectDocType } from './extract/doctype';
+import { findReference } from './extract/reference';
+import { findIban } from './extract/iban';
+import { cleanOcr, fold } from './extract/normalize';
 import { guessLanguage, ruleLang, withReadLanguage } from './readlang';
 import type { PayQr } from './payqr';
 
@@ -35,15 +40,57 @@ export function combinedConfidence(pages: PageText[]): number | null {
   return w ? ps.reduce((s, p) => s + (p.confidence as number) * p.text.length, 0) / w : null;
 }
 
+function clearLanguage(text: string) {
+  const detected = detectLanguage(text);
+  return detectExtraStrong(text) ?? (detected.confidence === 'low' ? null : detected.value);
+}
+
+function words(text: string) {
+  return fold(cleanOcr(text)).match(/[\p{L}\p{N}]+/gu) ?? [];
+}
+
+export type PageWarning = 'duplicate' | 'different';
+
+export function classifyAddedPage(prev: ActionCard, page: PageText): PageWarning | null {
+  const pages = pagesOf(prev);
+  const tokens = words(page.text);
+  const incoming = new Set(tokens);
+  for (const existing of pages) {
+    const prior = words(existing.text);
+    if (tokens.length && tokens.join(' ') === prior.join(' ')) return 'duplicate';
+    if (Math.min(tokens.length, prior.length) < 12) continue;
+    const known = new Set(prior);
+    let shared = 0;
+    for (const word of incoming) if (known.has(word)) shared++;
+    if (shared / (known.size + incoming.size - shared) >= 0.72) return 'duplicate';
+  }
+
+  const text = cleanOcr(page.text);
+  const lang = clearLanguage(text);
+  const mainLang = clearLanguage(pages[0].text);
+  if (lang && mainLang && lang !== mainLang) return 'different';
+  const ref = findReference(text).value;
+  const mainRef = prev.reference.value;
+  if (ref && mainRef) return norm(ref) === norm(mainRef) ? null : 'different';
+
+  const type = prev.docType.value;
+  if (!type || type === 'unknown') return null;
+  const next = detectDocType(text).value;
+  if (!next || next === 'unknown' || next === type) return null;
+  if (prev.iban?.value && prev.iban.value === findIban(text).value) return null;
+  if (/\b(?:(?:page|seite|pagina)\s*(?:[2-9]|\d{2,})|fortsetzung|continued|continuacion|suite|continua)\b/.test(fold(text))) return null;
+  return 'different';
+}
+
 /** Copy every field the user edited from `prev` onto `next` (edits always win over re-extraction). */
-export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
+export function keepEdits(prev: ActionCard, next: ActionCard, warning?: PageWarning | null): ActionCard {
   const out: ActionCard = { ...next, status: prev.status, title: prev.title, sender: prev.sender,
     deadlineReminder: prev.deadlineReminder, manual: prev.manual, replyGoal: prev.replyGoal, repliedAt: prev.repliedAt, followUpIso: prev.followUpIso,
     followUpDismissed: prev.followUpDismissed,
     received: prev.received, payQr: prev.payQr ?? next.payQr, id: prev.id, createdAt: prev.createdAt, userLanguage: prev.userLanguage };
   if (prev.docLanguage.edited) out.docLanguage = prev.docLanguage;
-  if (prev.docType.edited) out.docType = prev.docType;
-  if (prev.deadline.edited || prev.deadline.selected || (prev.received && prev.deadline.calc?.anchor === 'receipt')) out.deadline = prev.deadline;
+  if (prev.docType.edited || (warning === 'different' && prev.docType.value && prev.docType.value !== 'unknown')) out.docType = prev.docType;
+  if ((warning === 'different' && prev.deadline.value) || prev.deadline.edited || prev.deadline.selected || (prev.received && prev.deadline.calc?.anchor === 'receipt')) out.deadline = prev.deadline;
   if (prev.amount.edited) out.amount = prev.amount;
   if (prev.reference.edited) out.reference = prev.reference;
   if (prev.iban?.edited) out.iban = prev.iban;
@@ -55,9 +102,9 @@ export function keepEdits(prev: ActionCard, next: ActionCard): ActionCard {
 }
 
 /** New card from all pages (rules), keeping the user's edits from the previous version of the card. */
-export function addPage(prev: ActionCard, page: PageText, docLanguageChoice: Lang | null, qr?: PayQr | null): ActionCard {
+export function addPage(prev: ActionCard, page: PageText, docLanguageChoice: Lang | null, qr?: PayQr | null, warning = classifyAddedPage(prev, page)): ActionCard {
   const pages = [...pagesOf(prev), page];
-  return keepEdits(prev, extractPages(pages, prev.userLanguage, docLanguageChoice, qr));
+  return keepEdits(prev, extractPages(pages, prev.userLanguage, docLanguageChoice, qr), warning);
 }
 
 const norm = (s: string) => cleanOcr(s).replace(/\s+/g, ' ').toLowerCase();

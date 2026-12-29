@@ -8,7 +8,7 @@ import { moneyDirection } from './trust';
 import { isCardDone, cardStatus } from './saved';
 import { statusLabel } from './v11-copy';
 import { daysUntil } from './extract';
-import { formatDateShort, formatAmount, formatMoney, typeLabelUi } from './templates';
+import { datedTime, formatDateShort, formatAmount, formatMoney, typeLabelUi } from './templates';
 
 export const SPEECH_LANG: Record<ReadLang, string> = {
   en: 'en-GB', de: 'de-DE', fr: 'fr-FR', es: 'es-ES', it: 'it-IT', pt: 'pt-PT', tr: 'tr-TR', ar: 'ar-SA', pl: 'pl-PL', ru: 'ru-RU', uk: 'uk-UA',
@@ -148,13 +148,14 @@ export function easySentences(card: ActionCard, lang: UiLangCode): string[] {
   out.push(type === 'unknown' ? t('easy_unknown') : t('easy_type', { type: typeLabelUi(type, lang) }));
   if (card.deadline.value) {
     const d = daysUntil(card.deadline.value);
-    out.push(t(card.deadline.kind === 'appointment' ? 'easy_appointment' : card.deadline.kind === 'expiry' ? 'easy_expiry' : 'easy_deadline', { date: formatDateShort(card.deadline.value, lang) }));
+    out.push(t(card.deadline.kind === 'appointment' ? 'easy_appointment' : card.deadline.kind === 'expiry' ? 'easy_expiry' : 'easy_deadline', { date: datedTime(formatDateShort(card.deadline.value, lang), card.deadline) }));
     out.push(isCardDone(card) ? statusLabel(cardStatus(card), lang) : d < 0 ? t('easy_past') : d === 0 ? t('easy_today') : t('easy_days', { n: d }));
   } else out.push(t('easy_no_deadline'));
   if (card.amount.value) {
     const money = formatAmount(card.amount.value, lang);
     const dir = moneyDirection(card).value;
-    out.push(t(dir === 'pay' || dir === 'fee' ? 'easy_pay' : dir === 'refund' ? 'easy_refund' : dir === 'deposit' ? 'easy_deposit' : 'easy_money', { money }));
+    if (card.amount.value.amount === 0) out.push(t('sum_zero', { amount: money }));
+    else out.push(t(dir === 'pay' || dir === 'fee' ? 'easy_pay' : dir === 'refund' ? 'easy_refund' : dir === 'deposit' ? 'easy_deposit' : 'easy_money', { money }));
   }
   if (card.reference.value) out.push(t('easy_ref', { ref: card.reference.value }));
   // The next-step wording exists only in the card language; do not mix it into another language.

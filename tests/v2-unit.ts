@@ -182,6 +182,32 @@ function rotate(img: ReturnType<typeof load>, deg: number) {
   return { d: out, w, h };
 }
 const good = load('test-docs/de_parking_ticket.png');
+for (const [name, margin] of [
+  ['dark desk', (d: number) => d < 12 ? 25 : 255],
+  ['shadow and paper border', (d: number) => d === 5 ? 0 : Math.min(255, 65 + d * 30)],
+] as const) {
+  ok('photo check: no cut warning for ' + name, () => {
+    const { w, h } = good;
+    const data = good.d.slice();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const distance = Math.min(x, y, w - 1 - x, h - 1 - y);
+      const offset = 4 * (y * w + x);
+      if (distance < 14) data.fill(margin(distance), offset, offset + 3);
+    }
+    assert.ok(!checkPhoto(data, w, h).issues.includes('cut'));
+  });
+}
+for (const [edge, img] of [
+  ['left', crop(good, 76, 0, good.w - 76, good.h)],
+  ['right', crop(good, 0, 0, 160, good.h)],
+  ['top', crop(good, 0, 110, good.w, good.h - 110)],
+  ['bottom', crop(good, 0, 0, good.w, 111)],
+] as const) {
+  ok('photo check: text cropped at ' + edge, () => {
+    const result = checkPhoto(img.d, img.w, img.h);
+    assert.ok(result.issues.includes('cut'), JSON.stringify(result));
+  });
+}
 ok('photo check: a clean test document passes', () => { const r = checkPhoto(good.d, good.w, good.h); assert.deepEqual(r.issues, [], JSON.stringify(r)); });
 ok('photo check: too dark', () => { const img = darken(good, 0.3); assert.ok(checkPhoto(img.d, img.w, img.h).issues.includes('dark')); });
 ok('photo check: blurry', () => { const img = blur(good, 4); const r = checkPhoto(img.d, img.w, img.h); assert.ok(r.issues.includes('blurry'), JSON.stringify(r)); });

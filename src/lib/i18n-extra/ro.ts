@@ -1,6 +1,15 @@
 // Romanian interface strings. Formal "dvs.". NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const ro: Record<Key, string> = {
+  rent_month: "{amount} pe lună",
+  action_rent: "Verificați condițiile propuse și comunicați în scris până la {date} dacă le acceptați.",
+  action_lease: "Citiți notificarea și verificați dacă este necesar un răspuns scris.",
+  dir_none: "Nimic de plată",
+  sum_zero: "De plată {amount}. Nu trebuie să plătiți nimic. Păstrați documentul.",
+  sum_rent: "Chiria propusă este {amount}. Răspundeți până la {date}.",
+  sum_discount: "Plătiți {amount} până la {date}. Apoi suma integrală este {full}.",
+  action_attend: "Prezentați-vă la programare pe {date} cu documentele indicate.",
+  action_refund: "Nu plătiți. Verificați rambursarea de {amount} în cont.",
   calc_work_one: "zi lucrătoare",
   calc_work_few: "zile lucrătoare",
   calc_work_many: "zile lucrătoare",
@@ -61,6 +70,10 @@ const ro: Record<Key, string> = {
   draft_reply: "Ciornă de răspuns · {lang}", copy_lang: "Copiați textul în {lang}", same_reply: "Același răspuns · {lang} (ca să știți ce trimiteți)", copy: "Copiați",
   details: "Detalii", doc_type: "Tipul documentului", reference: "Referință / număr de dosar", full_text: "Tot textul citit din fotografie",
   ocr_conf: "(încredere OCR {pct}%)", no_text_found: "(niciun text găsit)",
+  page_different: "Această pagină pare să facă parte din altă scrisoare. Începeți o scanare nouă?",
+  page_duplicate: "Se pare că ați scanat din nou aceeași pagină.",
+  page_add_anyway: "Adăugați oricum",
+  page_skip: "Omiteți",
   save_card: "Salvați fișa", saved: "Salvat", pdf: "PDF", export_pdf: "Exportați PDF", new_scan: "Scanare nouă",
   save_error: "Nu s-a putut salva pe acest telefon ({msg}). Exportați un PDF în schimb.",
   save: "Salvați", cancel: "Anulați", today: "Azi", tomorrow: "Mâine", in_days: "în {n} zile", day_ago: "acum 1 zi", days_ago: "acum {n} zile",

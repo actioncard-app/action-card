@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
 import type { ActionCard, CardStatus, DocType, Lang, Money, ReplyGoal } from '../lib/types';
 import { CARD_STATUSES, DOC_TYPES, LANGS, LANG_NAMES } from '../lib/types';
-import { DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatDateShort, formatMoney, formatAmount, typeLabelUi } from '../lib/templates';
+import { datedTime, fieldAction, DISCLAIMER, DOC_TYPE_LABEL, formatDate, formatDateShort, formatMoney, formatAmount, typeLabelUi } from '../lib/templates';
 import { selectDeadline } from '../lib/extract/dates';
 import { calcAnchor, calcText, calcWarning } from '../lib/extract/relative';
 import { daysUntil, regenerateActions, statedAmount } from '../lib/extract';
@@ -25,7 +25,7 @@ import { canReadReply, cardStatus, isCardDone, parseManualAmount } from '../lib/
 import { cameraErrorText } from '../lib/scan-errors';
 import { buildGoalReply, followUpDateIso, REPLY_GOAL_OPTIONS, replyGoalLabel } from '../lib/reply-goals';
 import { statusLabel, tv11 } from '../lib/v11-copy';
-import { CheckBox, DirectionLine, DIR_KEY, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
+import { CheckBox, DirectionLine, directionKey, MEAN_KEY, Meaning, StepsBox } from './TrustPanel';
 import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
 import { stopSpeaking } from '../lib/speech';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
@@ -214,18 +214,19 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
           <div className={`sum-chip ${card.deadline.value ? '' : 'empty'}`}>
             <span className="sum-label"><IconCalendar size={14} /> {dlLabel}</span>
             <span className="sum-value">{card.deadline.value ? formatDateShort(card.deadline.value, L) : t('not_found')}</span>
+            {card.deadline.value && card.deadline.kind === 'appointment' && card.deadline.appointmentTime && <bdi className="sum-value">{card.deadline.appointmentTime}</bdi>}
             <span className="sum-foot">{!done && card.deadline.value && <Days iso={card.deadline.value} testid="summary-days" />}{card.deadline.edited ? <EditedBadge short /> : card.deadline.value !== null && <ConfidenceBadge c={card.deadline.confidence} short />}</span>
           </div>
           <div className={`sum-chip ${card.amount.value ? '' : 'empty'}`}>
             <span className="sum-label"><IconCoins size={14} /> {t('money')}</span>
             <span className="sum-value">{card.amount.value ? formatAmount(card.amount.value, L) : t('not_found')}</span>
-            {card.amount.value && <span className={`sum-dir dir-${dir.value}`} data-testid="summary-direction">{t(DIR_KEY[dir.value])}</span>}
+            {card.amount.value && <span className={`sum-dir dir-${dir.value}`} data-testid="summary-direction">{t(directionKey(dir))}</span>}
             <span className="sum-foot">{card.amount.edited ? <EditedBadge short /> : card.amount.value !== null && <ConfidenceBadge c={card.amount.confidence} short />}</span>
           </div>
         </div>
         <section className="next" data-testid="next-action">
           <div className="field-label light"><span className="field-ic" aria-hidden><IconArrow size={16} /></span>{t('next_action')}</div>
-          <EditableText value={card.nextAction.text} onSave={(x) => onChange({ ...card, nextAction: { text: x, edited: true } })} className="next-text" />
+          <EditableText value={card.nextAction.edited || ul === L ? card.nextAction.text : fieldAction(card, ul) ?? card.nextAction.text} onSave={(x) => onChange({ ...card, nextAction: { text: x, edited: true } })} className="next-text" />
         </section>
         <div className="status-strip" data-testid="card-status-strip">
           <span className="small muted">{tv11(ul, 'status_label')}:</span>
@@ -297,8 +298,8 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
 
       <FieldRow<string>
         name="deadline" label={dlLabel} icon={<IconCalendar size={16} />} hero field={card.deadline.calc ? { ...card.deadline, note: card.deadline.edited ? undefined : calcWarning(card.deadline.calc, t, card.deadline.note) } : card.deadline} page={pg(card.deadline.snippet)} dataValue={card.deadline.value ?? ''}
-        display={card.deadline.value ? <>{formatDateShort(card.deadline.value, L)} {!done && <Days iso={card.deadline.value} />}</> : null}
-        meaning={<Meaning card={card} snippet={card.deadline.snippet} testid="deadline" sentence={card.deadline.value ? t(card.deadline.kind === 'expiry' ? 'mean_expiry' : card.deadline.kind === 'appointment' ? 'mean_appointment' : 'mean_deadline', { date: formatDateShort(card.deadline.value, L) }) : null} />}
+        display={card.deadline.value ? <>{datedTime(formatDateShort(card.deadline.value, L), card.deadline)} {!done && <Days iso={card.deadline.value} />}</> : null}
+        meaning={<Meaning card={card} snippet={card.deadline.snippet} testid="deadline" sentence={card.deadline.value ? t(card.deadline.kind === 'expiry' ? 'mean_expiry' : card.deadline.kind === 'appointment' ? 'mean_appointment' : 'mean_deadline', { date: datedTime(formatDateShort(card.deadline.value, L), card.deadline) }) : null} />}
         onEdit={(v) => edit({ deadline: { ...card.deadline, value: v, edited: true } })}
         renderEditor={(done, cancel) => <SimpleEditor initial={card.deadline.value ?? ''} type="date" done={done} cancel={cancel} />}
         missingDisplay={card.deadline.calc ? <span className="relative-unknown" data-testid="relative-unknown">{calcText(card.deadline.calc, (i) => formatDate(i, ul), ul)}</span> : undefined}
@@ -318,7 +319,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
               {card.otherDeadlines!.map((d, i) => (
                 <li key={i}>
                   {(d.iso || d.calc?.anchor === 'receipt') && <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline(d), received: undefined })}>{t('use')}</button>}
-                  <strong>{d.iso ? formatDate(d.iso, L) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, ul), ul)}` : ''}</span>
+                  <strong>{d.iso ? datedTime(formatDate(d.iso, L), d) : t('date_unknown')}</strong> <span className="muted">“{d.snippet}”{d.calc ? ` · ${calcText(d.calc, (x) => formatDate(x, ul), ul)}` : ''}</span>
                 </li>
               ))}
             </ul>
@@ -330,7 +331,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
               {card.datesSeen.map((d, i) => (
                 <li key={i}>
                   <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline({ ...d, kind: d.kind ?? 'deadline' }), received: undefined })}>{t('use')}</button>
-                  <strong>{formatDate(d.iso, L)}</strong> <span className="muted">“{d.snippet}”</span>
+                  <strong>{datedTime(formatDate(d.iso, L), d)}</strong> <span className="muted">“{d.snippet}”</span>
                 </li>
               ))}
             </ul>
@@ -345,16 +346,16 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
         copyValue={stated?.amount.toFixed(2) ?? null}
         dataValue={card.amount.value ? `${card.amount.value.amount} ${card.amount.value.currency}` : ''}
         display={card.amount.value ? formatAmount(card.amount.value, L) : null}
-        onEdit={(v) => edit({ amount: { ...card.amount, value: v, note: undefined, edited: true } })}
+        onEdit={(v) => edit({ amount: { ...card.amount, fullAmount: undefined, value: v, note: undefined, edited: true } })}
         renderEditor={(done, cancel) => <MoneyEditor initial={card.amount.value} done={done} cancel={cancel} />}
-        meaning={<Meaning card={card} snippet={card.amount.snippet} testid="amount" sentence={money ? t(MEAN_KEY[dir.value], { amount: money }) : null} />}
+        meaning={<Meaning card={card} snippet={card.amount.snippet} testid="amount" sentence={money ? t(dir.nothingDue ? 'sum_zero' : MEAN_KEY[dir.value], { amount: money }) : null} />}
         extra={<>{card.amount.value && <DirectionLine dir={dir} amountSnippet={card.amount.snippet} />}{(card.amountsSeen?.length ?? 0) > 1 && (
           <details className="seen">
             <summary>{t('all_amounts', { n: card.amountsSeen!.length })}</summary>
             <ul>
               {card.amountsSeen!.map((a, i) => (
                 <li key={i}>
-                  <button className="btn tiny ghost" onClick={() => edit({ amount: { ...card.amount, value: { amount: a.amount, currency: a.currency }, snippet: a.snippet, edited: true } })}>{t('use')}</button>
+                  <button className="btn tiny ghost" onClick={() => edit({ amount: { confidence: null, value: { amount: a.amount, currency: a.currency }, snippet: a.snippet, edited: true } })}>{t('use')}</button>
                   <strong>{formatMoney(a.amount, a.currency, L)}</strong> <span className="muted">“{a.snippet}”</span>
                 </li>
               ))}

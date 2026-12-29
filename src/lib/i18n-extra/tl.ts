@@ -1,6 +1,15 @@
 // Tagalog (Filipino) interface strings. NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const tl: Record<Key, string> = {
+  rent_month: "{amount} bawat buwan",
+  action_rent: "Suriin ang mga kondisyon at tumugon nang nakasulat bago ang {date} kung tatanggapin o tatanggihan mo ang mga ito.",
+  action_lease: "Basahin ang abiso sa pag-upa at tingnan kung kailangan ng nakasulat na sagot.",
+  dir_none: "Walang kailangang bayaran",
+  sum_zero: "Ang dapat bayaran ay {amount}. Wala nang kailangang bayaran. Itago ang dokumento.",
+  sum_rent: "Ang mungkahing upa ay {amount}. Tumugon bago ang {date}.",
+  sum_discount: "Magbayad ng {amount} bago ang {date}. Pagkatapos nito, ang buong halaga ay {full}.",
+  action_attend: "Pumunta sa appointment sa {date} at dalhin ang mga dokumentong nakalista.",
+  action_refund: "Hindi kailangan ang bayad. Tingnan sa bangko kung naibalik ang {amount}.",
   calc_work_one: "araw ng trabaho",
   calc_work_few: "araw ng trabaho",
   calc_work_many: "araw ng trabaho",
@@ -61,6 +70,10 @@ const tl: Record<Key, string> = {
   draft_reply: "Draft na sagot · {lang}", copy_lang: "Kopyahin ang teksto sa {lang}", same_reply: "Parehong sagot · {lang} (para alam mo ang ipapadala mo)", copy: "Kopyahin",
   details: "Mga detalye", doc_type: "Uri ng dokumento", reference: "Reference / numero ng kaso", full_text: "Buong tekstong nabasa sa larawan",
   ocr_conf: "(kumpiyansa ng OCR {pct}%)", no_text_found: "(walang nakitang teksto)",
+  page_different: "Mukhang mula sa ibang liham ang pahinang ito. Magsimula ng bagong scan?",
+  page_duplicate: "Mukhang na-scan ulit ang parehong pahina.",
+  page_add_anyway: "Idagdag pa rin",
+  page_skip: "Laktawan",
   save_card: "I-save ang card", saved: "Naka-save", pdf: "PDF", export_pdf: "I-export ang PDF", new_scan: "Bagong scan",
   save_error: "Hindi ma-save sa teleponong ito ({msg}). Mag-export na lang ng PDF.",
   save: "I-save", cancel: "Kanselahin", today: "Ngayon", tomorrow: "Bukas", in_days: "sa loob ng {n} araw", day_ago: "1 araw na ang nakalipas", days_ago: "{n} araw na ang nakalipas",

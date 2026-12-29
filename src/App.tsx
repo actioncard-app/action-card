@@ -3,7 +3,7 @@ import { AI_ENABLED, aiAvailable } from './lib/ai-flag';
 import type { ActionCard, ReadLang, SavedCard } from './lib/types';
 import { ruleLang, withReadLanguage } from './lib/readlang';
 import { cardLang, RTL_LANGS } from './lib/types';
-import { addPage, extractPages, keepEdits, pagesOf, readPageQr } from './lib/pages';
+import { addPage, classifyAddedPage, type PageWarning, extractPages, keepEdits, pagesOf, readPageQr } from './lib/pages';
 import { setIntroSeen } from './lib/sample';
 import { loadSettings, saveSettings, type Settings } from './lib/settings';
 import type { OcrProgress } from './lib/ocr';
@@ -35,11 +35,12 @@ import { setBusyCheck, idleNow } from './lib/update';
 import ProcessingView from './components/ProcessingView';
 import { IconCamera, IconStack, IconGear, IconBack } from './components/Icons';
 import { UiLang, makeT } from './lib/i18n';
-import { PhotoWarning, SendPreview } from './components/Dialogs';
+import { AddedPageWarning, type PageChoice, PhotoWarning, SendPreview } from './components/Dialogs';
 import type { PhotoIssue } from './lib/photocheck';
 import type { PiiKind } from './lib/redact';
 
 type Ask =
+  | { kind: 'page'; warning: PageWarning; resolve: (choice: PageChoice) => void }
   | { kind: 'photo'; issues: PhotoIssue[]; resolve: (use: boolean) => void }
   | { kind: 'send'; text: string; items: { placeholder: string; kind: PiiKind }[]; resolve: (send: boolean) => void };
 
@@ -57,7 +58,7 @@ export default function App() {
   const [pageNo, setPageNo] = useState(1);
   const [online, setOnline] = useState(navigator.onLine);
   const [ask, setAsk] = useState<Ask | null>(null);
-  const answer = (v: boolean) => { ask?.resolve(v); setAsk(null); };
+  const answer = (v: boolean) => { if (ask?.kind !== 'page') ask?.resolve(v); setAsk(null); };
   // free Core limits: paywall with the scan-limit notice, or the save-limit choice (replace / Pro)
   const [limitWall, setLimitWall] = useState<'scans' | null>(null);
   const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: () => void; reject: (reason: unknown) => void } | null>(null);
@@ -383,25 +384,32 @@ export default function App() {
     if (isPdf(file)) return handlePdf(file, sample);
     if (!isReadableFile(file)) { setError(t('err_file_type')); return; } // text, Word, zip...: say so, never fail silently
     if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; } // blocked before OCR; the open card stays
-    const limited = coreLimited(proOwned);
     const revision = dataRevision.current;
     return run(file, 1, async () => {
       file = await normalizeImage(file); // HEIC, huge or untyped photos -> JPEG once, here
       if (!(await photoLooksOk(file))) return;
-      const { thumb, photo, ocr, qr } = await readPhoto(file, settings.docLanguage);
-      const card = withReadLanguage(extractRules(ocr.text, {
-        userLanguage: cardLang(settings.userLanguage),
-        docLanguage: ruleLang(settings.docLanguage),
-        ocrConfidence: ocr.confidence,
-      }), ocr.language);
-      card.pages = [{ text: ocr.text, confidence: ocr.confidence }];
-      if (qr) card.payQr = qr;
-      const finished = await finish(card, ocr.confidence);
-      if (revision !== dataRevision.current || currentRef.current !== current) return;
-      setCurrent({ card: finished, thumbnail: thumb, photo, saved: false });
-      if (!sample && limited && shouldCountScan(card.ocrText)) countScan(); // counted only once readable text was extracted
-      return true;
+      return startPhotoCard(await readPhoto(file, settings.docLanguage), revision, sample);
     });
+  }
+
+  async function startPhotoCard(result: Awaited<ReturnType<typeof readPhoto>>, revision: number, sample = false) {
+    if (revision !== dataRevision.current || currentRef.current !== current) return;
+    if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; }
+    const limited = coreLimited(proOwned);
+    const { thumb, photo, ocr, qr } = result;
+    const card = withReadLanguage(extractRules(ocr.text, {
+      userLanguage: cardLang(settings.userLanguage),
+      docLanguage: ruleLang(settings.docLanguage),
+      ocrConfidence: ocr.confidence,
+    }), ocr.language);
+    card.pages = [{ text: ocr.text, confidence: ocr.confidence }];
+    if (qr) card.payQr = qr;
+    const finished = await finish(card, ocr.confidence);
+    if (revision !== dataRevision.current || currentRef.current !== current) return;
+    setCameFrom('scan');
+    setCurrent({ card: finished, thumbnail: thumb, photo, saved: false });
+    if (!sample && limited && shouldCountScan(card.ocrText)) countScan(); // counted only once readable text was extracted
+    return true;
   }
 
   /** Add another page to the open card: OCR it (in the document's language), re-extract from all pages, keep edits. */
@@ -415,12 +423,21 @@ export default function App() {
       file = await normalizeImage(file);
       if (!(await photoLooksOk(file))) return;
       const docLang = c.card.docLanguage.value ?? c.card.readLanguage ?? null;
-      const { photo, ocr, qr } = await readPhoto(file, docLang ?? settings.docLanguage);
+      const result = await readPhoto(file, docLang ?? settings.docLanguage);
+      if (revision !== dataRevision.current || currentRef.current !== c) return;
+      const { photo, ocr, qr } = result;
+      const page = { text: ocr.text, confidence: ocr.confidence };
+      const warning = classifyAddedPage(c.card, page);
+      if (warning) {
+        const choice = await new Promise<PageChoice>(resolve => setAsk({ kind: 'page', warning, resolve }));
+        if (choice === 'skip') return;
+        if (choice === 'new') return startPhotoCard(result, revision);
+      }
       const pinned = c.card.docLanguage.edited ? c.card.docLanguage.value : ruleLang(settings.docLanguage);
-      let card = addPage(c.card, { text: ocr.text, confidence: ocr.confidence }, pinned, qr);
+      let card = addPage(c.card, page, pinned, qr, warning);
       if (c.card.readLanguage) card = withReadLanguage(card, c.card.readLanguage);
-      card = keepEdits(c.card, await finish(card, card.ocrConfidence));
-      if (revision !== dataRevision.current) return;
+      card = keepEdits(c.card, await finish(card, card.ocrConfidence), warning);
+      if (revision !== dataRevision.current || currentRef.current !== c) return;
       setCurrent({ ...c, card, morePhotos: [...(c.morePhotos ?? []), photo], existing: c.saved || c.existing, saved: false });
     });
   }
@@ -586,6 +603,7 @@ export default function App() {
         <button className={tab === 'history' ? 'active' : ''} aria-current={tab === 'history' ? 'page' : undefined} onClick={() => { stopSpeaking(); setTab('history'); }} data-testid="tab-history"><span className="tab-ic"><IconStack /></span>{t('tab_saved')}</button>
         <button className={tab === 'settings' ? 'active' : ''} aria-current={tab === 'settings' ? 'page' : undefined} onClick={() => { stopSpeaking(); setTab('settings'); }} data-testid="tab-settings"><span className="tab-ic"><IconGear /></span>{t('tab_settings')}</button>
       </nav>
+      {ask?.kind === 'page' && <AddedPageWarning warning={ask.warning} onChoice={choice => { ask.resolve(choice); setAsk(null); }} />}
       {ask?.kind === 'photo' && <PhotoWarning issues={ask.issues} onRetake={() => answer(false)} onUse={() => answer(true)} />}
       {limitWall && <Paywall notice="scans" onClose={() => setLimitWall(null)} />}
       {saveAsk && <SaveLimitDialog hasOne={!!saveAsk.replace}

@@ -1,6 +1,15 @@
 // Vietnamese interface strings. NOT YET REVIEWED BY A NATIVE SPEAKER.
 import type { Key1 as Key } from '../i18n';
 const vi: Record<Key, string> = {
+  rent_month: "{amount} mỗi tháng",
+  action_rent: "Xem các điều khoản và trả lời bằng văn bản trước {date} để chấp nhận hoặc từ chối.",
+  action_lease: "Đọc thông báo thuê nhà và kiểm tra xem có cần trả lời bằng văn bản không.",
+  dir_none: "Không cần thanh toán",
+  sum_zero: "Số tiền phải trả là {amount}. Không cần thanh toán. Hãy giữ lại giấy tờ này.",
+  sum_rent: "Tiền thuê đề xuất là {amount}. Hãy trả lời trước {date}.",
+  sum_discount: "Trả {amount} trước {date}. Sau đó số tiền đầy đủ là {full}.",
+  action_attend: "Hãy đến cuộc hẹn vào {date} và mang theo các giấy tờ được liệt kê.",
+  action_refund: "Không cần trả tiền. Hãy kiểm tra khoản hoàn {amount} trong tài khoản ngân hàng.",
   calc_work_one: "ngày làm việc",
   calc_work_few: "ngày làm việc",
   calc_work_many: "ngày làm việc",
@@ -61,6 +70,10 @@ const vi: Record<Key, string> = {
   draft_reply: "Thư trả lời nháp · {lang}", copy_lang: "Sao chép văn bản {lang}", same_reply: "Cùng thư trả lời · {lang} (để bạn biết mình gửi gì)", copy: "Sao chép",
   details: "Chi tiết", doc_type: "Loại giấy tờ", reference: "Số tham chiếu / số hồ sơ", full_text: "Toàn bộ văn bản đọc từ ảnh",
   ocr_conf: "(độ tin cậy OCR {pct}%)", no_text_found: "(không tìm thấy chữ)",
+  page_different: "Trang này có vẻ thuộc một lá thư khác. Bắt đầu lượt quét mới?",
+  page_duplicate: "Có vẻ bạn đã quét lại cùng một trang.",
+  page_add_anyway: "Vẫn thêm",
+  page_skip: "Bỏ qua",
   save_card: "Lưu thẻ", saved: "Đã lưu", pdf: "PDF", export_pdf: "Xuất PDF", new_scan: "Quét mới",
   save_error: "Không lưu được trên điện thoại này ({msg}). Hãy xuất PDF thay thế.",
   save: "Lưu", cancel: "Hủy", today: "Hôm nay", tomorrow: "Ngày mai", in_days: "còn {n} ngày", day_ago: "1 ngày trước", days_ago: "{n} ngày trước",

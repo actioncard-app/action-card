@@ -9,7 +9,9 @@ import type { Key } from './i18n';
 export type Direction = 'pay' | 'refund' | 'deposit' | 'fee' | 'unclear';
 export const DIR_KEY: Record<Direction, Key> = { pay: 'dir_pay', refund: 'dir_refund', deposit: 'dir_deposit', fee: 'dir_fee', unclear: 'dir_unclear' };
 export const MEAN_KEY: Record<Direction, Key> = { pay: 'mean_pay', refund: 'mean_refund', deposit: 'mean_deposit', fee: 'mean_fee', unclear: 'mean_unclear' };
-export interface DirectionResult { value: Direction; snippet: string | null; confidence: Confidence | null; noPayment: string | null }
+export interface DirectionResult { nothingDue?: boolean; value: Direction; snippet: string | null; confidence: Confidence | null; noPayment: string | null }
+
+export const directionKey = (dir: DirectionResult): Key => dir.nothingDue ? 'dir_none' : DIR_KEY[dir.value];
 
 const fold = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const words = (list: string[]) => new RegExp(`(?:^|[^a-z])(?:${list.map((w) => fold(w).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})`, 'i');
@@ -36,8 +38,14 @@ export function moneyDirection(card: ActionCard): DirectionResult {
   const np = noPaymentMatch(text);
   const noPayment = np ? lineAround(text, np.index + 1) : null;
   const money = card.amount.value;
-  if (!money || money.amount === 0) return { value: 'unclear', snippet: null, confidence: null, noPayment };
+  // Zero has no transfer direction. Keep the legacy value for callers
+  // that distinguish transfers, and expose the settled balance separately.
+  if (money?.amount === 0) return { value: 'unclear', nothingDue: true, snippet: card.amount.snippet, confidence: card.amount.confidence, noPayment };
+  if (!money) return { value: 'unclear', snippet: null, confidence: null, noPayment };
   if (card.amount.credit) return { value: 'refund', snippet: card.amount.snippet, confidence: card.amount.confidence, noPayment };
+  if ((card.amount.newRent || card.amount.fullAmount) && !noPayment) {
+    return { value: 'pay', snippet: card.amount.snippet, confidence: card.amount.confidence, noPayment };
+  }
   const lines = text.split('\n');
   const starts: number[] = []; let o = 0;
   for (const l of lines) { starts.push(o); o += l.length + 1; }
@@ -85,9 +93,9 @@ export function needsChecking(card: ActionCard, dir = moneyDirection(card)): Che
   const dl = card.deadline;
   if (!dl.edited) {
     if (!dl.value && dl.calc && !dl.calc.base) out.push('chk_start_unknown');
-    else if (!dl.value) out.push('chk_no_deadline');
+    else if (!dl.value && !dir.nothingDue) out.push('chk_no_deadline');
     else {
-      if (dl.calc?.anchor === 'receipt') out.push('chk_from_receipt');
+      if (dl.calc?.anchor === 'receipt' && dl.calc.base?.label === 'document date') out.push('chk_from_receipt');
       if (dl.calc?.base?.repaired || /misread/.test(dl.note ?? '')) out.push('chk_date_repaired');
       if (dl.calc?.base?.ambiguous || /ambiguous/.test(dl.note ?? '')) out.push('chk_date_ambiguous');
       if (dl.kind === 'appointment') out.push('chk_appointment');
@@ -95,10 +103,10 @@ export function needsChecking(card: ActionCard, dir = moneyDirection(card)): Che
     }
   }
   if (!med && !card.amount.edited) {
-    if (!card.amount.value) { if (type !== 'unknown') out.push('chk_no_amount'); }
+    if (!card.amount.value) { if (type !== 'unknown' && !dir.noPayment) out.push('chk_no_amount'); }
     else {
       if (card.amount.confidence === 'low') out.push('chk_amount_guess');
-      if (dir.value === 'unclear') out.push('chk_direction_unclear');
+      if (dir.value === 'unclear' && !dir.nothingDue) out.push('chk_direction_unclear');
     }
   }
   if (!med && !card.reference.edited && !card.reference.value) out.push('chk_no_reference');
