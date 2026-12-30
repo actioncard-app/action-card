@@ -399,10 +399,17 @@ function AppSession({ marker, onReset }: { marker: string | null; onReset: (valu
   }
 
   /** Photos (any image type, incl. HEIC/HEIF by name when the browser gives no type) are tried; anything else is refused up front. */
-  const isReadableFile = (f: File) => f.type.startsWith('image/') || (!f.type || f.type === 'application/octet-stream') && /\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|tiff?)$/i.test(f.name);
+  const untyped = (f: File) => !f.type || f.type === 'application/octet-stream';
+  const noExtension = (f: File) => !/\.[^.]+$/.test(f.name);
+  // Some pickers hand over a photo with no MIME type and no extension. Let the decoder decide instead of refusing it.
+  const isReadableFile = (f: File) => f.type.startsWith('image/') || untyped(f) && (/\.(jpe?g|png|gif|webp|bmp|heic|heif|avif|tiff?)$/i.test(f.name) || noExtension(f));
   const isPdf = (f: File) => f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-  function handleFile(file: File, sample = false) {
+  async function handleFile(file: File, sample = false) {
     if (isPdf(file)) return handlePdf(file, sample);
+    if (!isPdf(file) && untyped(file) && noExtension(file)) {
+      const head = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+      if (String.fromCharCode(...head) === '%PDF-') return handlePdf(file, sample);
+    }
     if (!isReadableFile(file)) { setError(t('err_file_type')); return; } // text, Word, zip...: say so, never fail silently
     if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; } // blocked before OCR; the open card stays
     const revision = dataRevision.current;
