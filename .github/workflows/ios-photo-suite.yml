@@ -1,0 +1,70 @@
+name: iOS phone photo accuracy
+on:
+  workflow_dispatch:
+    inputs:
+      macos_image:
+        type: choice
+        default: macos-15
+        options: [macos-15, macos-26]
+  schedule:
+    - cron: '17 7 * * *'
+permissions:
+  contents: read
+jobs:
+  photos:
+    runs-on: ${{ inputs.macos_image || 'macos-15' }}
+    timeout-minutes: 45
+    env:
+      VITE_PRO_ENABLED: 'false'
+      VITE_AI_ENABLED: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Select Xcode and generate HEIC photos
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X/Contents/Developer"
+          python -m pip install Pillow numpy
+          npm run photo-suite:generate
+          npm run photo-suite:degrade
+          node -e 'const m=require("./test-docs/photo-suite/manifest.json"); if(m.heicCount!==m.jpegCount) process.exit(1)'
+      - name: Bundle the simulator harness and sync Capacitor
+        run: |
+          npm ci
+          npm run prepare-assets
+          node tests/photo-suite/build-ios.mjs
+          npx cap sync ios
+          ./scripts/fetch-ios-voice.sh
+      - name: Build unsigned Debug app
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" | tail -30
+      - name: Scan in the installed app
+        run: bash tests/photo-suite/run-ios.sh
+      - name: Smoke test the normal web build
+        timeout-minutes: 5
+        env:
+          CHROME_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+        run: |
+          npm run build
+          node tests/photo-suite/run-web.mjs --limit=3 --engines=chromium
+      - name: Score simulator and web results
+        if: always() && hashFiles('test-results/photo-suite-ios.json') != ''
+        run: npm run photo-suite:score -- --report test-results/photo-suite.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-photo-suite-${{ github.run_id }}
+          path: |
+            test-results/photo-suite-ios.json
+            test-results/photo-suite-chromium.json
+            test-results/photo-suite.md
+            test-docs/photo-suite/manifest.json

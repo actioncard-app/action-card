@@ -45,3 +45,8 @@ test-docs/multipage/*.jpg
 ios/App/SherpaKit/Frameworks/
 ios/App/App/Voices/
 test-docs/amounts/*.png
+
+test-docs/photo-suite/clean/
+test-docs/photo-suite/degraded/
+test-docs/photo-suite/heic/
+test-docs/photo-suite/manifest.json

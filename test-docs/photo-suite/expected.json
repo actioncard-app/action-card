@@ -1,0 +1,1301 @@
+[
+  {
+    "id": "print-01",
+    "title": "Bußgeldbescheid",
+    "source": "printed",
+    "lang": "de",
+    "category": "parking_fine",
+    "pages": [
+      "clean/print-01-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2027-02-15",
+      "appointmentTime": null,
+      "amount": 35,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "print-02",
+    "title": "Muster-Inkasso",
+    "source": "printed",
+    "lang": "de",
+    "category": "debt_collection",
+    "pages": [
+      "clean/print-02-1.png",
+      "clean/print-02-2.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2027-02-19",
+      "appointmentTime": null,
+      "amount": 1234.56,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "print-03",
+    "title": "Aufenthaltserlaubnis",
+    "source": "printed",
+    "lang": "de",
+    "category": "appointment",
+    "pages": [
+      "clean/print-03-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2027-02-18",
+      "appointmentTime": "10:30",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "print-04",
+    "title": "Stromrechnung und Gutschrift",
+    "source": "printed",
+    "lang": "de",
+    "category": "credit_note",
+    "pages": [
+      "clean/print-04-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2027-02-26",
+      "appointmentTime": null,
+      "amount": 142.5,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "print-05",
+    "title": "Multa de aparcamiento",
+    "source": "printed",
+    "lang": "es",
+    "category": "parking_fine",
+    "pages": [
+      "clean/print-05-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2027-02-23",
+      "appointmentTime": null,
+      "amount": 45,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "print-06",
+    "title": "Actualización del alquiler",
+    "source": "printed",
+    "lang": "es",
+    "category": "rent_notice",
+    "pages": [
+      "clean/print-06-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "rent_notice",
+      "deadline": "2027-02-22",
+      "appointmentTime": null,
+      "amount": 1250,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "reply"
+      ]
+    }
+  },
+  {
+    "id": "print-07",
+    "title": "Huellas de la TIE",
+    "source": "printed",
+    "lang": "es",
+    "category": "appointment",
+    "pages": [
+      "clean/print-07-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2027-02-25",
+      "appointmentTime": "09:40",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "print-08",
+    "title": "Factura de la luz",
+    "source": "printed",
+    "lang": "es",
+    "category": "zero_bill",
+    "pages": [
+      "clean/print-08-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 0,
+      "currency": "EUR",
+      "direction": "nothing",
+      "nextActionKeywords": [
+        "no payment"
+      ]
+    }
+  },
+  {
+    "id": "es_parking_fine_photo",
+    "title": "AYUNTAMIENTO DE BARCELONA",
+    "source": "holdout",
+    "lang": "es",
+    "category": "parking_fine",
+    "pages": [
+      "clean/es_parking_fine_photo-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2026-10-11",
+      "appointmentTime": null,
+      "amount": 100.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "it_medicine_label",
+    "title": "IBUPROFENE 400 mg",
+    "source": "holdout",
+    "lang": "it",
+    "category": "medicine_label",
+    "pages": [
+      "clean/it_medicine_label-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "medicine_label",
+      "deadline": "2027-11-30",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "pharmacist"
+      ]
+    }
+  },
+  {
+    "id": "en_hotel_email",
+    "title": "The Harbor View Hotel - Boston",
+    "source": "holdout",
+    "lang": "en",
+    "category": "hotel_cancellation",
+    "pages": [
+      "clean/en_hotel_email-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "hotel_cancellation",
+      "deadline": "2026-11-13",
+      "appointmentTime": null,
+      "amount": 229.0,
+      "currency": "USD",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "cancel"
+      ]
+    }
+  },
+  {
+    "id": "pt_rental_photo",
+    "title": "AUTO DE ENTREGA DO IMÓVEL",
+    "source": "holdout",
+    "lang": "pt",
+    "category": "rental_move_in",
+    "pages": [
+      "clean/pt_rental_photo-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "rental_move_in",
+      "deadline": "2026-10-14",
+      "appointmentTime": null,
+      "amount": 1900.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "damage",
+        "signed"
+      ]
+    }
+  },
+  {
+    "id": "de_hotel_storno",
+    "title": "Hotel Alpenblick Garmisch",
+    "source": "holdout",
+    "lang": "de",
+    "category": "hotel_cancellation",
+    "pages": [
+      "clean/de_hotel_storno-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "hotel_cancellation",
+      "deadline": "2026-12-19",
+      "appointmentTime": null,
+      "amount": 729.6,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "cancel"
+      ]
+    }
+  },
+  {
+    "id": "fr_airline_cancellation",
+    "title": "Air Lumière",
+    "source": "holdout",
+    "lang": "fr",
+    "category": "airline_cancellation",
+    "pages": [
+      "clean/fr_airline_cancellation-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "airline_cancellation",
+      "deadline": "2026-10-17",
+      "appointmentTime": null,
+      "amount": 184.9,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "it_permesso_letter",
+    "title": "QUESTURA DI MILANO",
+    "source": "holdout",
+    "lang": "it",
+    "category": "appointment",
+    "pages": [
+      "clean/it_permesso_letter-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2026-11-03",
+      "appointmentTime": "09:15",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "pt_parking_notice_photo",
+    "title": "EMEL - Lisboa",
+    "source": "fresh",
+    "lang": "pt",
+    "category": "parking_fine",
+    "pages": [
+      "clean/pt_parking_notice_photo-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2026-10-23",
+      "appointmentTime": null,
+      "amount": 60.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "de_medicine_label",
+    "title": "Ibuprofen 400 mg",
+    "source": "fresh",
+    "lang": "de",
+    "category": "medicine_label",
+    "pages": [
+      "clean/de_medicine_label-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "medicine_label",
+      "deadline": "2027-08-31",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "pharmacist"
+      ]
+    }
+  },
+  {
+    "id": "en_tenancy_inventory",
+    "title": "Northgate Lettings",
+    "source": "fresh",
+    "lang": "en",
+    "category": "rental_move_in",
+    "pages": [
+      "clean/en_tenancy_inventory-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "rental_move_in",
+      "deadline": "2026-11-14",
+      "appointmentTime": null,
+      "amount": 1450.0,
+      "currency": "GBP",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "damage",
+        "signed"
+      ]
+    }
+  },
+  {
+    "id": "it_flight_cancelled",
+    "title": "VolaLow",
+    "source": "fresh",
+    "lang": "it",
+    "category": "airline_cancellation",
+    "pages": [
+      "clean/it_flight_cancelled-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "airline_cancellation",
+      "deadline": "2026-10-20",
+      "appointmentTime": null,
+      "amount": 89.99,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "fr_hotel_annulation",
+    "title": "Hôtel du Port - Marseille",
+    "source": "fresh",
+    "lang": "fr",
+    "category": "hotel_cancellation",
+    "pages": [
+      "clean/fr_hotel_annulation-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "hotel_cancellation",
+      "deadline": "2026-11-28",
+      "appointmentTime": null,
+      "amount": 312.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "cancel"
+      ]
+    }
+  },
+  {
+    "id": "sample-01",
+    "title": "Nordring Inkasso GmbH",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "debt_collection",
+    "pages": [
+      "clean/sample-01-1.png",
+      "clean/sample-01-2.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2028-03-17",
+      "appointmentTime": null,
+      "amount": 482.63,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "sample-02",
+    "title": "Quay Street Collections",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "debt_collection",
+    "pages": [
+      "clean/sample-02-1.png",
+      "clean/sample-02-2.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2028-05-21",
+      "appointmentTime": null,
+      "amount": 317.4,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "sample-03",
+    "title": "Cabinet des Rives – Recouvrement",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "debt_collection",
+    "pages": [
+      "clean/sample-03-1.png",
+      "clean/sample-03-2.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2028-06-14",
+      "appointmentTime": null,
+      "amount": 763.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "sample-04",
+    "title": "Río Norte – Gestión de cobros",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "debt_collection",
+    "pages": [
+      "clean/sample-04-1.png",
+      "clean/sample-04-2.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2028-07-23",
+      "appointmentTime": null,
+      "amount": 209.48,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "sample-05",
+    "title": "Studio Lago – Recupero crediti",
+    "source": "synthetic",
+    "lang": "it",
+    "category": "debt_collection",
+    "pages": [
+      "clean/sample-05-1.png",
+      "clean/sample-05-2.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "debt_collection",
+      "deadline": "2028-09-16",
+      "appointmentTime": null,
+      "amount": 640.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "owe",
+        "dispute"
+      ]
+    }
+  },
+  {
+    "id": "sample-06",
+    "title": "Stadt Bergtal • Ordnungsamt",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "parking_fine",
+    "pages": [
+      "clean/sample-06-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2028-04-12",
+      "appointmentTime": null,
+      "amount": 55.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-07",
+    "title": "Ayuntamiento de Monte Claro",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "parking_fine",
+    "pages": [
+      "clean/sample-07-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2028-08-24",
+      "appointmentTime": null,
+      "amount": 60.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-08",
+    "title": "Lakeview Parking Office",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "parking_fine",
+    "pages": [
+      "clean/sample-08-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2028-11-15",
+      "appointmentTime": null,
+      "amount": 75.0,
+      "currency": "USD",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-09",
+    "title": "Município de Vale Alto",
+    "source": "synthetic",
+    "lang": "pt",
+    "category": "parking_fine",
+    "pages": [
+      "clean/sample-09-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "parking_fine",
+      "deadline": "2028-12-18",
+      "appointmentTime": null,
+      "amount": 42.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-10",
+    "title": "Ausländerbehörde • Stadt Bergtal",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-10-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-01-23",
+      "appointmentTime": "08:15",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-11",
+    "title": "Oficina de Extranjería",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-11-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-02-20",
+      "appointmentTime": "12:35",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-12",
+    "title": "Préfecture du Val • Séjour",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-12-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-03-19",
+      "appointmentTime": "14:20",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-13",
+    "title": "Questura di Porto Nuovo",
+    "source": "synthetic",
+    "lang": "it",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-13-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-04-17",
+      "appointmentTime": "10:05",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-14",
+    "title": "Westport Consulate • Visa section",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-14-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-05-22",
+      "appointmentTime": "15:45",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-15",
+    "title": "Consulado de Vila Nova",
+    "source": "synthetic",
+    "lang": "pt",
+    "category": "appointment",
+    "pages": [
+      "clean/sample-15-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-06-21",
+      "appointmentTime": "09:25",
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "attend",
+        "appointment"
+      ]
+    }
+  },
+  {
+    "id": "sample-16",
+    "title": "Stadtwerke Bergtal",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "credit_note",
+    "pages": [
+      "clean/sample-16-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2028-02-28",
+      "appointmentTime": null,
+      "amount": 64.17,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "sample-17",
+    "title": "Agua del Prado",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "credit_note",
+    "pages": [
+      "clean/sample-17-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 29.95,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "sample-18",
+    "title": "Énergie des Pins",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "credit_note",
+    "pages": [
+      "clean/sample-18-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2028-10-16",
+      "appointmentTime": null,
+      "amount": 81.62,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "sample-19",
+    "title": "Meadow Water",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "credit_note",
+    "pages": [
+      "clean/sample-19-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2028-11-30",
+      "appointmentTime": null,
+      "amount": 23.85,
+      "currency": "GBP",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "sample-20",
+    "title": "Nordlicht Energie",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "zero_bill",
+    "pages": [
+      "clean/sample-20-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 0.0,
+      "currency": "EUR",
+      "direction": "nothing",
+      "nextActionKeywords": [
+        "no payment"
+      ]
+    }
+  },
+  {
+    "id": "sample-21",
+    "title": "Lakeview Power",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "zero_bill",
+    "pages": [
+      "clean/sample-21-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 0.0,
+      "currency": "USD",
+      "direction": "nothing",
+      "nextActionKeywords": [
+        "no payment"
+      ]
+    }
+  },
+  {
+    "id": "sample-22",
+    "title": "Acqua Verde",
+    "source": "synthetic",
+    "lang": "it",
+    "category": "zero_bill",
+    "pages": [
+      "clean/sample-22-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 0.0,
+      "currency": "EUR",
+      "direction": "nothing",
+      "nextActionKeywords": [
+        "no payment"
+      ]
+    }
+  },
+  {
+    "id": "sample-23",
+    "title": "Luz da Serra",
+    "source": "synthetic",
+    "lang": "pt",
+    "category": "zero_bill",
+    "pages": [
+      "clean/sample-23-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": null,
+      "appointmentTime": null,
+      "amount": 0.0,
+      "currency": "EUR",
+      "direction": "nothing",
+      "nextActionKeywords": [
+        "no payment"
+      ]
+    }
+  },
+  {
+    "id": "sample-24",
+    "title": "Résidences du Quai",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "rent_notice",
+    "pages": [
+      "clean/sample-24-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "rent_notice",
+      "deadline": "2028-09-14",
+      "appointmentTime": null,
+      "amount": 815.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "reply"
+      ]
+    }
+  },
+  {
+    "id": "sample-25",
+    "title": "Cedar Lane Lettings",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "rent_notice",
+    "pages": [
+      "clean/sample-25-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "rent_notice",
+      "deadline": "2028-10-20",
+      "appointmentTime": null,
+      "amount": 1320.0,
+      "currency": "GBP",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "reply"
+      ]
+    }
+  },
+  {
+    "id": "sample-26",
+    "title": "Viviendas del Río",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "rental_move_in",
+    "pages": [
+      "clean/sample-26-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "rental_move_in",
+      "deadline": "2028-07-14",
+      "appointmentTime": null,
+      "amount": 980.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "damage",
+        "signed"
+      ]
+    }
+  },
+  {
+    "id": "sample-27",
+    "title": "Case sul Parco",
+    "source": "synthetic",
+    "lang": "it",
+    "category": "rental_move_in",
+    "pages": [
+      "clean/sample-27-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "rental_move_in",
+      "deadline": "2028-06-20",
+      "appointmentTime": null,
+      "amount": 1500.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "damage",
+        "signed"
+      ]
+    }
+  },
+  {
+    "id": "sample-28",
+    "title": "Energia da Ponte",
+    "source": "synthetic",
+    "lang": "pt",
+    "category": "utility_bill",
+    "pages": [
+      "clean/sample-28-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2028-05-16",
+      "appointmentTime": null,
+      "amount": 94.33,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "meter",
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-29",
+    "title": "Eaux du Val",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "utility_bill",
+    "pages": [
+      "clean/sample-29-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "utility_bill",
+      "deadline": "2028-08-22",
+      "appointmentTime": null,
+      "amount": 117.32,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "meter",
+        "pay"
+      ]
+    }
+  },
+  {
+    "id": "sample-30",
+    "title": "North Pharmacy • Sample tablets",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "medicine_label",
+    "pages": [
+      "clean/sample-30-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "medicine_label",
+      "deadline": "2029-03-31",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "pharmacist"
+      ]
+    }
+  },
+  {
+    "id": "sample-31",
+    "title": "Farmacia Central • Comprimidos",
+    "source": "synthetic",
+    "lang": "es",
+    "category": "medicine_label",
+    "pages": [
+      "clean/sample-31-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": "medicine_label",
+      "deadline": "2030-04-30",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "pharmacist"
+      ]
+    }
+  },
+  {
+    "id": "sample-32",
+    "title": "Ali del Sole",
+    "source": "synthetic",
+    "lang": "it",
+    "category": "airline_cancellation",
+    "pages": [
+      "clean/sample-32-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "airline_cancellation",
+      "deadline": "2028-04-19",
+      "appointmentTime": null,
+      "amount": 158.3,
+      "currency": "EUR",
+      "direction": "receive",
+      "nextActionKeywords": [
+        "refund"
+      ]
+    }
+  },
+  {
+    "id": "sample-33",
+    "title": "Maple Bay Hotel",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "hotel_cancellation",
+    "pages": [
+      "clean/sample-33-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "hotel_cancellation",
+      "deadline": "2028-12-16",
+      "appointmentTime": null,
+      "amount": 219.0,
+      "currency": "USD",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "cancel"
+      ]
+    }
+  },
+  {
+    "id": "sample-34",
+    "title": "Hôtel des Jardins",
+    "source": "synthetic",
+    "lang": "fr",
+    "category": "hotel_cancellation",
+    "pages": [
+      "clean/sample-34-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "hotel_cancellation",
+      "deadline": "2028-06-14",
+      "appointmentTime": null,
+      "amount": 175.0,
+      "currency": "EUR",
+      "direction": "pay",
+      "nextActionKeywords": [
+        "cancel"
+      ]
+    }
+  },
+  {
+    "id": "sample-35",
+    "title": "Energia Zachód",
+    "source": "synthetic",
+    "lang": "pl",
+    "category": "utility_bill",
+    "pages": [
+      "clean/sample-35-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": null,
+      "deadline": "2028-10-24",
+      "appointmentTime": null,
+      "amount": 87.5,
+      "currency": "EUR",
+      "direction": null,
+      "nextActionKeywords": []
+    }
+  },
+  {
+    "id": "sample-36",
+    "title": "Mavi Su Hizmetleri",
+    "source": "synthetic",
+    "lang": "tr",
+    "category": "utility_bill",
+    "pages": [
+      "clean/sample-36-1.png"
+    ],
+    "cleanCheck": true,
+    "expected": {
+      "docType": null,
+      "deadline": "2028-11-27",
+      "appointmentTime": null,
+      "amount": 42.0,
+      "currency": "EUR",
+      "direction": null,
+      "nextActionKeywords": []
+    }
+  },
+  {
+    "id": "sample-37",
+    "title": "Ausländerbehörde • Kreis Lindenau",
+    "source": "synthetic",
+    "lang": "de",
+    "category": "visa_entry",
+    "pages": [
+      "clean/sample-37-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-08-23",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "documents"
+      ]
+    }
+  },
+  {
+    "id": "sample-38",
+    "title": "East Bay Consulate • Visa Office",
+    "source": "synthetic",
+    "lang": "en",
+    "category": "visa_entry",
+    "pages": [
+      "clean/sample-38-1.png"
+    ],
+    "cleanCheck": false,
+    "expected": {
+      "docType": "visa_entry",
+      "deadline": "2029-09-18",
+      "appointmentTime": null,
+      "amount": null,
+      "currency": null,
+      "direction": null,
+      "nextActionKeywords": [
+        "documents"
+      ]
+    }
+  }
+]
