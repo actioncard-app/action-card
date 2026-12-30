@@ -1,0 +1,14 @@
+# Workflow dispatch stub so GitHub Actions allows dispatching ios-photo-suite.yml on other branches (e.g. release-1.2).
+name: iOS Photo Accuracy Suite
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Run this workflow on release-1.2" && exit 1
