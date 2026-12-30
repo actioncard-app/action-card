@@ -745,4 +745,19 @@ const decoded = await readPageQr(bmp, false);
 assert.equal(decoded?.reference, 'NEW');
 assert.equal(extractPages([digital, extra], 'en', 'en', decoded).payQr?.amount, 84);
 assert.equal(addPage(letter, extra, 'en', decoded).payQr?.iban, form.iban.replace(/\s/g, ''));
+
+// Native Vision reading order: weekday before an appointment date is not a letter dateline,
+// and a table can put the clock after a date label with the time label on the next line.
+{
+  const tie = 'Cita para la toma de huellas\nDatos de la cita Jueves, 25 de febrero de 2027\nFecha:\n09:40\nHora: Lugar: ventanilla 4';
+  const card = extractRules(tie, { userLanguage: 'en' });
+  assert.equal(card.deadline.value, '2027-02-25');
+  assert.equal(card.deadline.kind, 'appointment');
+  assert.equal(card.deadline.appointmentTime, '09:40');
+  const ink = 'Mahnung\nGesamtbetrag €1.234,56\n19.02.2027. Bitte überweisen Sie den Gesamtbetrag von €1.234,56 spätestens bis zum\nZahlungsinformationen';
+  const due = extractRules(ink, { userLanguage: 'en' });
+  assert.equal(due.deadline.value, '2027-02-19');
+  const city = 'Lyon, le 25 septembre 2026\nFacture';
+  assert.notEqual(extractRules(city, { userLanguage: 'en' }).deadline.value, '2026-09-25');
+}
 console.log('Release regression tests passed');

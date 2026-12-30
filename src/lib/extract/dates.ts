@@ -207,6 +207,13 @@ export interface DeadlineResult { field: ActionCard['deadline']; seen: DateSeen[
 
 // Read only the time attached to this date, never office hours elsewhere on the page.
 function appointmentTime(tail: string) {
+  // Vision/table reading order can put the date, then a date label, then the clock,
+  // and only afterwards the time label: "25 de febrero de 2027\nFecha:\n09:40\nHora:".
+  const swapped = /^\s*\n\s*(?:fecha|date|datum|data)\s*:\s*\n\s*([01]?\d|2[0-3])\s*[:h.]\s*([0-5]\d)(?!\.\d)\s*\n\s*(?:hora|heure|time|uhrzeit|orario|ora)\b/.exec(tail);
+  if (swapped) {
+    const value = pad(+swapped[1]) + ':' + swapped[2];
+    return { value, length: swapped[0].length };
+  }
   // Only bridge isolated OCR glyphs when an explicit time label follows.
   const prefix = /^[\s,|/-]*(?:(?:[a-z0-9][\s,|/-]+){0,4}(?:alle\s+ore|a\s+las|time|uhrzeit|hora|heure|orario|ora|ore|at|um|alle|as|a)\s*:?\s*(?=\d))?/.exec(tail)![0];
   if (prefix.length > 48 || (prefix.match(/\n/g)?.length ?? 0) > 1) return;
@@ -241,9 +248,20 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     // Chinese labels need no word separator. Some languages put the cue after the date.
     const label = /(?:截止日期|付款截止日|缴费期限|到期日|最迟于|截止至|截至)\s*[:：]?\s*$/.exec(clause);
     const after = /^\s*(?:tarihine kadar|से पहले|तक|سے پہلے|تک)(?![\p{L}\p{M}])|^\s*前(?:付款|支付|缴纳|缴费)/u.exec(f.slice(c.end, c.end + 32));
+    // Column/table OCR can place the deadline date at the start of the line and the
+    // cue later on that same line, with no date after the cue:
+    // "19.02.2027. Bitte überweisen Sie den Gesamtbetrag von €1.234,56 spätestens bis zum"
+    const lineEnd = f.indexOf('\n', c.end);
+    const restOfLine = f.slice(c.end, lineEnd < 0 ? f.length : lineEnd);
+    const trailing = !/^\s*$/.test(restOfLine) && !/\d{1,2}[.\/-]\d{1,2}[.\/-]\d{2,4}/.test(restOfLine)
+      ? /(?:spatestens\s+)?(?:bis\s+zum|bis\s+spatestens|zahlbar\s+bis|pay\s+by|due\s+by|no\s+later\s+than|au\s+plus\s+tard|avant\s+le|a\s+mas\s+tardar|antes\s+del|entro\s+il|entro|ate\s+ao\s+dia|o\s+mais\s+tardar)\s*$/.exec(restOfLine)
+      : null;
+    const lineStart = f.lastIndexOf('\n', c.start - 1) + 1;
+    const leadingDate = /^\s*$/.test(f.slice(lineStart, c.start));
     const dl = nearestCueBefore(f, c.start, reDeadline, window)
       ?? (label ? { start: c.start - label[0].length, dist: 0, cue: label[0] }
-        : after ? { start: c.start, dist: 0, cue: after[0] } : null);
+        : after ? { start: c.start, dist: 0, cue: after[0] }
+        : (trailing && leadingDate ? { start: c.end + trailing.index, dist: 0, cue: trailing[0] } : null));
     const ex = nearestCueBefore(f, c.start, reExpiry, window);
     const financial = ['utility_bill', 'debt_collection', 'parking_fine', 'rent_notice'].includes(docType)
       || PAYMENT_CONTEXT.test(clause) || PAYMENT_CONTEXT.test(f.slice(c.end, c.end + 60).split(/[\n;.!?]/, 1)[0]);
@@ -269,7 +287,10 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     if (ng && (best.dist === 999 || ng.dist < best.dist)) best.score -= 2;
     // letter dateline like "Lyon, le 25 septembre 2026" / "Lisboa, 01 de outubro de 2026"
     const li = ls[lineAt(ls, c.start)];
-    if (/^\s*[A-ZÀ-Ý][\p{L}\- ]{1,30},\s*(le|den|am|il)?\s*$/u.test(text.slice(li.start, c.start))) best.score -= 2;
+    const beforeDate = text.slice(li.start, c.start);
+    const weekday = /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|lunes|martes|miercoles|miércoles|jueves|viernes|sabado|sábado|domingo|lunedi|lunedì|martedi|martedì|mercoledi|mercoledì|giovedi|giovedì|venerdi|venerdì|segunda|terca|terça|quarta|quinta|sexta)\s*,\s*$/i;
+    const appointmentOnLine = /\b(?:cita|appointment|termin|rendez-vous|appuntamento|convocation|entrevista)\b/i.test(beforeDate);
+    if (!weekday.test(beforeDate) && !appointmentOnLine && /^\s*[A-ZÀ-Ý][\p{L}\- ]{1,30},\s*(le|den|am|il)?\s*$/u.test(beforeDate)) best.score -= 2;
     // A heading can own a labelled date on the next line. Do not let it
     // reach across another date or absorb labels like "Date of birth".
     const heading = nearestCueBefore(f, c.start, appointmentCue, context.length);
