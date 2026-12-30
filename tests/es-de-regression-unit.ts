@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { extractRules } from '../src/lib/extract';
+import { findDeadline } from '../src/lib/extract/dates';
+import { detectExtraStrong } from '../src/lib/extract/script';
+import { LANG_SAMPLES } from '../src/lib/lang-samples';
 import { addPage, classifyAddedPage } from '../src/lib/pages';
 import { cardStatus } from '../src/lib/saved';
 import { summaryParts } from '../src/lib/summary';
@@ -200,3 +203,56 @@ for (const time of ['Hora: 09.40', 'Hora 09:40 h']) {
   assert.equal(card.deadline.confidence, 'high');
 }
 console.log('Add-page and noisy TIE checks passed');
+
+const deadline = (text: string) => findDeadline(text, 'unknown', null).field;
+for (const [date, time] of [
+  ['Cita: 24 de marzo de 2028', 'E\n1 Hora: 9:15'],
+  ['Appuntamento 24/03/2028', 'E\ni i alle ore 9:15'],
+  ['Termin 24.03.2028', 'um 09.15 Uhr'],
+  ['Rendez-vous 24/03/2028', 'à 9 h 15'],
+  ['Agendamento 24/03/2028', 'às 9:15h'],
+  ['Appointment 2028-03-24', 'at 9:15 AM'],
+]) {
+  const result = deadline(date + ' ' + time + '\nOffice hours: 10:00');
+  assert.equal(result.appointmentTime, '09:15', time);
+  assert.equal(result.snippet, (date + ' ' + time).replace('\n', ' / '));
+}
+const appointment = 'Appointment 24/03/2028 ';
+assert.equal(deadline(appointment + 'à 9 h').appointmentTime, '09:00');
+assert.equal(deadline(appointment + 'um 14 Uhr').appointmentTime, '14:00');
+for (const cue of ['alle', 'ore', 'ora', 'orario', 'a las', 'heure', 'uhrzeit', 'time']) {
+  assert.equal(deadline(appointment + cue + ': 14:05').appointmentTime, '14:05', cue);
+}
+for (const tail of ['Office hours: 10:30', 'E\n1 Desk: 10:30', '. Time: 10:30', '; at 10:30',
+  '25.03.2028 at 10:30', 'E\n\nTime: 10:30', 'x '.repeat(12) + 'at 10:30', 'at 25:00']) {
+  assert.equal(deadline(appointment + tail).appointmentTime, undefined, tail);
+}
+
+for (const [lang, sample] of Object.entries(LANG_SAMPLES)) {
+  assert.equal(deadline(sample).value, '2026-11-06', lang);
+}
+for (const cue of ['Son ödeme tarihi', 'son odeme tarihi', 'en geç', 'son tarih', 'vade tarihi', 'ödeme tarihi',
+  'Termin płatności', 'platne do', 'do dnia', 'nie później niż', 'Data scadentă', 'Hạn thanh toán',
+  'Takdang petsa', 'Срок оплаты', 'Термін оплати', 'تاريخ الاستحقاق', 'مهلت پرداخت', 'آخری تاریخ', 'देय तिथि', '截止日期']) {
+  const result = deadline('01.02.2028\n' + cue + ': 24.03.2028');
+  assert.equal(result.value, '2028-03-24', cue);
+  assert.equal(result.kind, 'deadline', cue);
+}
+assert.equal(deadline('срок оплатывая 24.03.2028').value, null);
+assert.equal(deadline('غیرمهلت پرداخت 24.03.2028').value, null);
+
+const prose = 'Please keep this copy for your records and contact us if you have any questions.';
+const foreign = 'Bitte lesen Sie die Hinweise auf der letzten Seite und senden Sie uns Ihre Antwort.';
+const main = extractRules(prose, { userLanguage: 'en' });
+assert.equal(classifyAddedPage(main, page(foreign)), 'different');
+for (const marker of ['Seite 2', 'Continued', 'Página 12']) {
+  assert.equal(classifyAddedPage(main, page(marker + '\n' + foreign)), null);
+}
+for (const id of ['Ref. AB-98765', iban]) {
+  const first = extractRules(prose + '\n' + id, { userLanguage: 'en' });
+  assert.equal(classifyAddedPage(first, page(foreign + '\n' + id)), null);
+}
+assert.equal(classifyAddedPage(main, page('die der und sie 100 200 300 400 500 600 700 800 900')), null);
+assert.equal(detectExtraStrong(prose + ' ı ı ı'), null);
+assert.equal(classifyAddedPage(main, page('We will send you the details of your request by post. ı ı ı')), null);
+assert.equal(classifyAddedPage(main, page('We will send you the details of your request by post. ıx ıy')), null);

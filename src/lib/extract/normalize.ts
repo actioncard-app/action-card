@@ -6,6 +6,8 @@ function foldChar(c: string): string {
   if (c >= '٠' && c <= '٩') return String(c.charCodeAt(0) - 0x660);
   if (c >= '۰' && c <= '۹') return String(c.charCodeAt(0) - 0x6f0);
   if (c >= '०' && c <= '९') return String(c.charCodeAt(0) - 0x966);
+  // Devanagari vowel signs and virama are part of the word, not optional accents.
+  if (/[\u0900-\u097f]/.test(c)) return c;
   if (FOLD_EXTRA[c]) return FOLD_EXTRA[c];
   const f = c.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
   if (f.length === 1) return f;
@@ -146,6 +148,9 @@ export function execBounded(re: RegExp, text: string): RegExpExecArray | null {
 export function phraseRe(phrases: string[], flags = 'g'): RegExp {
   registerVocab(phrases);
   const sorted = [...phrases].sort((a, b) => b.length - a.length).map(ocrVariants);
+  if (phrases.some(p => /[^\x00-\xff]/.test(p))) {
+    return new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])(?:${sorted.join('|')})(?![\\p{L}\\p{M}\\p{N}])`, flags.includes('u') ? flags : flags + 'u');
+  }
   return new RegExp(`(^|[^a-z0-9])(?:${sorted.join('|')})(?![a-z0-9])`, flags);
 }
 
@@ -156,7 +161,7 @@ export function nearestCueBefore(folded: string, idx: number, re: RegExp, window
   let best: { dist: number; start: number; cue: string } | null = null;
   re.lastIndex = 0;
   let m: RegExpExecArray | null;
-  const r = new RegExp(re.source, 'g');
+  const r = new RegExp(re, re.unicode ? 'gu' : 'g');
   while ((m = execBounded(r, seg))) {
     const endAbs = from + m.index + m[0].length;
     const dist = idx - endAbs;

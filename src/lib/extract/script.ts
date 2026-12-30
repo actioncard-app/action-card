@@ -16,6 +16,8 @@ const STOP: Partial<Record<ExtraLang, string[]>> = {
  * language uses, e.g. Turkish ı ş ğ or Polish ł ą ę). Checked BEFORE the six-language detector, which would otherwise
  * read Turkish ö/ü as German or Polish "o"/"do" as Portuguese. */
 export function detectExtraStrong(text: string): ExtraLang | null {
+  // Isolated OCR strokes and localized digits aren't language evidence.
+  text = (text.match(/\p{L}[\p{L}\p{M}]+/gu) ?? []).join(' ');
   const letters = count(text, /\p{L}/gu);
   if (letters < 8) return null;
   const nonLatin = count(text, /[\u0400-\u04FF\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF\u4E00-\u9FFF\u0900-\u097F]/g);

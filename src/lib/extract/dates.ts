@@ -64,6 +64,11 @@ export function findDates(text: string, opts: { englishUS?: boolean; repairYears
     const [y, mo, d] = [+m[1], +m[2], +m[3]];
     if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous: false });
   }
+  const reChinese = /(^|\D)((?:19|20)\d{2})年\s*(\d{1,2})月\s*(\d{1,2})日/g;
+  while ((m = execBounded(reChinese, f))) {
+    const [y, mo, d] = [+m[1], +m[2], +m[3]];
+    if (valid(y, mo, d)) push({ iso: iso(y, mo, d), start: m.index, end: m.index + m[0].length, raw: text.slice(m.index, m.index + m[0].length), precision: 'day', ambiguous: false });
+  }
   // 2) written: 7 novembre 2026 / 15 de octubre de 2026 / 30. Oktober 2026 / 26 October 2026 / 12 Oct 2026
   const reW = new RegExp(`(^|\\D)(\\d{1,2})(?:\\.|º|°|er|st|nd|rd|th)?\\s*(?:de\\s+|of\\s+)?(${MONTH_ALT})\\.?,?\\s*(?:de\\s+|del\\s+)?((?:19|20)\\d{2})(?!\\d)`, 'g');
   while ((m = execBounded(reW, f))) {
@@ -153,6 +158,17 @@ const DEADLINE_CUES = [
   'entro', 'entro il', 'entro e non oltre', 'scadenza', 'termine', 'non oltre', 'prima del',
   // pt
   'ate', 'ate ao dia', 'ate dia', 'prazo', 'o mais tardar', 'data limite', 'antes de',
+  // Reading languages. Keep payment phrases specific (e.g. Polish "do" alone is ambiguous).
+  'son ödeme tarihi', 'en geç', 'son tarih', 'vade tarihi', 'ödeme tarihi',
+  'termin płatności', 'płatne do', 'do dnia', 'nie później niż', 'zapłatę do', 'zapłacić do',
+  'termen de plată', 'data scadentă', 'scadență', 'până la', 'cel târziu',
+  'hạn thanh toán', 'ngày đến hạn', 'chậm nhất', 'trước ngày',
+  'takdang petsa', 'huling araw ng pagbabayad', 'magbayad bago', 'magbayad hanggang',
+  'срок оплаты', 'оплатить до', 'оплатите до', 'не позднее',
+  'термін оплати', 'строк оплати', 'сплатити до', 'сплатіть до', 'не пізніше',
+  'تاريخ الاستحقاق', 'آخر موعد', 'الدفع قبل', 'موعد السداد',
+  'مهلت پرداخت', 'تاریخ سررسید', 'تا تاریخ', 'ادائیگی کی آخری تاریخ', 'آخری تاریخ',
+  'अंतिम तिथि', 'देय तिथि', 'अंतिम तारीख',
   // v1: utility / direct-debit dates (from the v1 tuning docs)
   'fecha de cargo', 'fallig zum',
 ];
@@ -172,7 +188,7 @@ const NEGATIVE_CUES = [
   'data di emissione', 'data di nascita', 'arrivo', 'partenza', 'data del verbale', 'emesso il',
   'data de emissao', 'data de nascimento', 'partida', 'chegada', 'data',
 ];
-const reDeadline = phraseRe(DEADLINE_CUES);
+const reDeadline = phraseRe(DEADLINE_CUES.map(fold));
 const reExpiry = phraseRe(EXPIRY_CUES);
 const reAppt = phraseRe(APPOINTMENT_CUES);
 const reWeakAppt = phraseRe(WEAK_APPT_CUES);
@@ -189,12 +205,16 @@ export interface DeadlineResult { field: ActionCard['deadline']; seen: DateSeen[
 
 // Read only the time attached to this date, never office hours elsewhere on the page.
 function appointmentTime(tail: string) {
-  const match = /^[\s,;|/-]*(?:(?:time|uhrzeit|hora|heure|ora|orario|at|um|a las|a|alle|as)\s*:?\s*)?([01]?\d|2[0-3])\s*[:h.]\s*([0-5]\d)(?!\.\d)\s*(am|pm)?\b/.exec(tail);
+  // Only bridge isolated OCR glyphs when an explicit time label follows.
+  const prefix = /^[\s,|/-]*(?:(?:[a-z0-9][\s,|/-]+){0,4}(?:alle\s+ore|a\s+las|time|uhrzeit|hora|heure|orario|ora|ore|at|um|alle|as|a)\s*:?\s*(?=\d))?/.exec(tail)![0];
+  if (prefix.length > 48 || (prefix.match(/\n/g)?.length ?? 0) > 1) return;
+  const match = /^([01]?\d|2[0-3])[ \t]*(?:[:h.][ \t]*([0-5]\d)(?!\.\d)(?:[ \t]*(am|pm|uhr|h))?|(?:uhr|h)(?![ \t]*\d))\b/.exec(tail.slice(prefix.length));
   if (!match) return;
-  const [, hour, minute, meridian] = match;
+  const [, hour, minute = '00', suffix] = match;
+  const meridian = suffix === 'am' || suffix === 'pm' ? suffix : undefined;
   if (meridian && (+hour > 12 || !+hour)) return;
   const value = pad(meridian ? +hour % 12 + (meridian === 'pm' ? 12 : 0) : +hour) + ':' + minute;
-  return { value, length: match[0].length };
+  return { value, length: prefix.length + match[0].length };
 }
 
 function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[], cancelled: boolean): { field: ActionCard['deadline']; score: number; seen: DateSeen[] } {
@@ -216,13 +236,18 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     const context = f.slice(Math.max(prevEnd, c.start - 90), c.start);
     const clause = context.split(/[;!?]|\.\s+(?=\p{L})|\n(?=[^\n:]*:)/u).pop()!;
     const window = clause.length;
-    const dl = nearestCueBefore(f, c.start, reDeadline, window);
+    // Chinese labels need no word separator. Some languages put the cue after the date.
+    const label = /(?:截止日期|付款截止日|缴费期限|到期日|最迟于|截止至|截至)\s*[:：]?\s*$/.exec(clause);
+    const after = /^\s*(?:tarihine kadar|से पहले|तक|سے پہلے|تک)(?![\p{L}\p{M}])|^\s*前(?:付款|支付|缴纳|缴费)/u.exec(f.slice(c.end, c.end + 32));
+    const dl = nearestCueBefore(f, c.start, reDeadline, window)
+      ?? (label ? { start: c.start - label[0].length, dist: 0, cue: label[0] }
+        : after ? { start: c.start, dist: 0, cue: after[0] } : null);
     const ex = nearestCueBefore(f, c.start, reExpiry, window);
     const ap = nearestCueBefore(f, c.start, reAppt, Math.min(window, 70));
     const wa = nearestCueBefore(f, c.start, reWeakAppt, Math.min(window, 20));
     const ng = nearestCueBefore(f, c.start, reNeg, Math.min(window, 40));
     let best: Scored = { c, score: 0, kind: 'deadline', dist: 999 };
-    if (dl && (!ap || dl.start > ap.start)) best = { c, score: 3 * prox(dl.dist), kind: 'deadline', cueStart: dl.start, dist: dl.dist, cue: dl.cue };
+    if (dl && (!ap || dl.start >= ap.start)) best = { c, score: 3 * prox(dl.dist), kind: 'deadline', cueStart: dl.start, dist: dl.dist, cue: dl.cue };
     if (ex) {
       const s = (docType === 'medicine_label' || /^expires/.test(ex.cue) ? 3.2 : 1.5) * prox(ex.dist);
       if (s > best.score) best = { c, score: s, kind: 'expiry', cueStart: ex.start, dist: ex.dist, cue: ex.cue };
@@ -244,7 +269,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     // reach across another date or absorb labels like "Date of birth".
     const heading = nearestCueBefore(f, c.start, reAppt, context.length);
     if (heading && !dl && !ex && c.precision === 'day') {
-      const time = appointmentTime(f.slice(c.end, c.end + 45));
+      const time = appointmentTime(f.slice(c.end, Math.min(c.end + 72, cands[i + 1]?.start ?? f.length)));
       const gap = f.slice(heading.start + heading.cue.length, c.start);
       const labelled = /^[\s:|/-]*(?:datum|date|fecha|data)\s*:\s*(?:[a-z-]+,?\s*)?$/.test(gap);
       if (labelled || (ap && best.kind === 'appointment' && best.score > 0 && time)) {

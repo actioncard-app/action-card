@@ -2,7 +2,7 @@
 // re-extracted from the combined text. Values the user edited are kept. Snippets are mapped back to their page.
 import type { ActionCard, Lang, PageText, ReadLang } from './types';
 import { extractRules, regenerateActions } from './extract';
-import { detectLanguage } from './extract/language';
+import { detectLanguage, knownWordCount } from './extract/language';
 import { detectExtraStrong } from './extract/script';
 import { detectDocType } from './extract/doctype';
 import { findReference } from './extract/reference';
@@ -41,8 +41,14 @@ export function combinedConfidence(pages: PageText[]): number | null {
 }
 
 function clearLanguage(text: string) {
-  const detected = detectLanguage(text);
-  return detectExtraStrong(text) ?? (detected.confidence === 'low' ? null : detected.value);
+  // Ignore table borders, numbers and isolated glyphs on either side of the comparison.
+  const words = text.match(/\p{L}[\p{L}\p{M}]+/gu) ?? [];
+  if (words.length < 10 && (text.match(/\p{Script=Han}/gu)?.length ?? 0) < 30) return null;
+  const prose = words.join(' ');
+  const detected = detectLanguage(prose);
+  const supported = knownWordCount(prose) >= 3;
+  if (supported && detected.confidence === 'high') return detected.value;
+  return detectExtraStrong(prose) ?? (supported && detected.confidence === 'medium' ? detected.value : null);
 }
 
 function words(text: string) {
@@ -66,19 +72,20 @@ export function classifyAddedPage(prev: ActionCard, page: PageText): PageWarning
   }
 
   const text = cleanOcr(page.text);
-  const lang = clearLanguage(text);
-  const mainLang = clearLanguage(pages[0].text);
-  if (lang && mainLang && lang !== mainLang) return 'different';
   const ref = findReference(text).value;
   const mainRef = prev.reference.value;
   if (ref && mainRef) return norm(ref) === norm(mainRef) ? null : 'different';
+
+  if (prev.iban?.value && prev.iban.value === findIban(text).value) return null;
+  if (/\b(?:(?:page|seite|pagina)\s*(?:[2-9]|\d{2,})|fortsetzung|continued|continuacion|suite|continua)\b/.test(fold(text))) return null;
+  const lang = clearLanguage(text);
+  const mainLang = clearLanguage(pages[0].text);
+  if (lang && mainLang && lang !== mainLang) return 'different';
 
   const type = prev.docType.value;
   if (!type || type === 'unknown') return null;
   const next = detectDocType(text).value;
   if (!next || next === 'unknown' || next === type) return null;
-  if (prev.iban?.value && prev.iban.value === findIban(text).value) return null;
-  if (/\b(?:(?:page|seite|pagina)\s*(?:[2-9]|\d{2,})|fortsetzung|continued|continuacion|suite|continua)\b/.test(fold(text))) return null;
   return 'different';
 }
 
