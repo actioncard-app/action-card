@@ -30,7 +30,13 @@ async function wait(ids) {
 
 async function upload(page, i) {
   const path = fileFor(job, page, 'heic');
-  const { data } = await Filesystem.readFile({ path, directory });
+  let timer;
+  const { data } = await Promise.race([
+    Filesystem.readFile({ path, directory }),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error('Filesystem.readFile timed out: ' + path)), 30000);
+    }),
+  ]).finally(() => clearTimeout(timer));
   const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
   const transfer = new DataTransfer();
   transfer.items.add(new File([bytes], path.split('/').pop(), {
@@ -44,6 +50,9 @@ async function upload(page, i) {
 }
 
 async function run() {
+  // Leave evidence of startup even if React, the first fixture read or Vision stalls.
+  if (!rows.length) await output('photo-suite-ios.json', JSON.stringify({ engine: 'ios', rows }));
+  if (!job) return output('suite.done', 'complete');
   try {
     await wait(['file-input']);
     await scan(job, { upload, wait, click: id => by(id).click(), text: id => by(id).innerText, card: readCard }, row);
@@ -51,11 +60,14 @@ async function run() {
     row.error = String(error);
   }
   rows.push(row);
-  sessionStorage.setItem('photo-suite-rows', JSON.stringify(rows));
   await output('photo-suite-ios.json', JSON.stringify({ engine: 'ios', rows }));
+  sessionStorage.setItem('photo-suite-rows', JSON.stringify(rows));
   if (rows.length === queue.length) await output('suite.done', 'complete');
   else location.reload();
 }
 
-localStorage.setItem('actioncard.settings.v1', JSON.stringify({ userLanguage: 'en', docLanguage: job.lang }));
-run().catch(error => output('suite.error', String(error)));
+if (job) localStorage.setItem('actioncard.settings.v1', JSON.stringify({ userLanguage: 'en', docLanguage: job.lang }));
+run().catch(error => {
+  console.error('[photo-suite] run failed', error);
+  return output('suite.error', String(error));
+}).catch(error => console.error('[photo-suite] cannot write to Documents', error));

@@ -30,11 +30,13 @@ export const usesUsDates = (text: string) => /\$|usd/i.test(text);
 /** Light OCR clean-up that keeps line structure. */
 export function cleanOcr(text: string): string {
   return text
-    .replace(/\r/g, '')
+    .replace(/\r\n?/g, '\n')
     .replace(/[\u2018\u2019\u00b4`]/g, "'")
     .replace(/[\u201c\u201d\u201e]/g, '"')
     .replace(/[\u2013\u2014]/g, '-')
     .replace(/[\u00a0\u202f]/g, ' ')
+    // Preserve a cell boundary after an accounting minus before flattening tabs.
+    .replace(/([-−]) *\t/g, '$1\n')
     .replace(/[ \t]+/g, ' ')
     .replace(/ *\n */g, '\n')
     .split('\n').map(dejunkLine).join('\n')

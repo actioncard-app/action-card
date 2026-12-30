@@ -1,3 +1,4 @@
+import { appointmentTime } from '../lib/appointment';
 import { useUpdateBlocker } from '../lib/update';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { aiAvailable } from '../lib/ai-flag';
@@ -30,7 +31,7 @@ import { HelpBox, HintsBox, SummaryBox } from './V1Panels';
 import { stopSpeaking } from '../lib/speech';
 import { ListenBox, PaymentBox, ReadLanguageNote, ReceivedBox } from './V2Panels';
 
-interface Props { current: Current; onTrackReminder?: () => boolean; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
+interface Props { saving?: boolean; current: Current; onTrackReminder?: () => boolean; onChange: (c: ActionCard) => void; onSteps: (c: ActionCard) => Promise<void>; onSave: () => Promise<void>; onNew: () => void; onAddPage?: (f: File) => void; error?: string | null }
 
 const CURRENCIES = ['EUR', 'GBP', 'USD', 'CHF', 'BRL'];
 
@@ -59,7 +60,7 @@ function SimpleEditor({ initial, type, done, cancel }: { initial: string; type: 
   );
 }
 
-export default function CardView({ current, onTrackReminder, onChange, onSteps, onSave, onNew, onAddPage, error }: Props) {
+export default function CardView({ saving, current, onTrackReminder, onChange, onSteps, onSave, onNew, onAddPage, error }: Props) {
   const { card, thumbnail, photo, morePhotos, saved } = current;
   const L = card.userLanguage; // card contents (next action, replies, dates) keep the language they were made in
   const t = useT(); // interface language
@@ -214,7 +215,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
           <div className={`sum-chip ${card.deadline.value ? '' : 'empty'}`}>
             <span className="sum-label"><IconCalendar size={14} /> {dlLabel}</span>
             <span className="sum-value">{card.deadline.value ? formatDateShort(card.deadline.value, L) : t('not_found')}</span>
-            {card.deadline.value && card.deadline.kind === 'appointment' && card.deadline.appointmentTime && <bdi className="sum-value">{card.deadline.appointmentTime}</bdi>}
+            {card.deadline.value && appointmentTime(card.deadline) && <bdi className="sum-value">{card.deadline.appointmentTime}</bdi>}
             <span className="sum-foot">{!done && card.deadline.value && <Days iso={card.deadline.value} testid="summary-days" />}{card.deadline.edited ? <EditedBadge short /> : card.deadline.value !== null && <ConfidenceBadge c={card.deadline.confidence} short />}</span>
           </div>
           <div className={`sum-chip ${card.amount.value ? '' : 'empty'}`}>
@@ -247,7 +248,7 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
         </div>
         <div className="todo-actions">
           {!done && card.deadline.value && <button className="btn small secondary" onClick={remindDeadline} data-testid="remind-btn"><IconCalendar size={18} /> {t('remind_me')}</button>}
-          {!done && card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
+          {!done && card.deadline.value && isNative() && <button className="btn small ghost" onClick={proOnly(async () => { const r = await addToCalendarNative(DOC_TYPE_LABEL[type][L], card.deadline.value!, card.nextAction.text, appointmentTime(card.deadline)); setRemind(r === 'added' ? t('cal_added') : r === 'failed' ? t('cal_failed') : null); })} data-testid="calendar-btn"><IconCalendar size={18} /> {t('add_calendar')}{proPill}</button>}
           <button className="btn small ghost" onClick={proOnly(shareLetter)} data-testid="share-btn"><IconShare size={18} /> {copied === 'share' ? t('copied') : t('share')}{proPill}</button>
         </div>
       </section>
@@ -273,12 +274,12 @@ export default function CardView({ current, onTrackReminder, onChange, onSteps, 
           ))}
           {onAddPage && (
             <>
-              <input ref={pageInput} type="file" accept="image/*" hidden data-testid="add-page-input" onChange={(e) => {
+              <input ref={pageInput} type="file" accept="image/*" hidden disabled={saving || busy || working} data-testid="add-page-input" onChange={(e) => {
                 const f = e.target.files?.[0];
                 e.target.value = '';
                 if (f) onAddPage(f);
               }} />
-              <button type="button" className="btn small secondary add-page" data-testid="add-page-btn" data-pro={limited ? '1' : undefined}
+              <button type="button" className="btn small secondary add-page" disabled={saving || busy || working} data-testid="add-page-btn" data-pro={limited ? '1' : undefined}
                 onClick={proOnly(() => {
                   if (!isNative()) return pageInput.current?.click();
                   nativePhoto('camera').then(f => { if (f) { setCamErr(null); onAddPage(f); } })

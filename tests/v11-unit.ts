@@ -546,6 +546,18 @@ async function main() {
     pending.clear();
     const r3 = await scheduleDeadlineReminderResult(makeCard('tomorrow', '2026-12-22').card, 'X', 'soon', 'today', [3], now);
     ok('Remind me, deadline tomorrow: falls back to 9:00 on the deadline day', r3.status === 'set' && r3.at[0] === new Date(2026, 11, 22, 9).getTime());
+    const appointment = (appointmentTime: string, when: number) => scheduleDeadlineReminderResult({
+      ...hotel, deadline: { ...hotel.deadline, kind: 'appointment', appointmentTime },
+    }, 'Visit', 'soon', 'today', [0], when);
+    const at = (h: number, m = 0) => new Date(2026, 11, 24, h, m).getTime();
+    ok('Afternoon appointment uses a two-hour lead', (await appointment('14:35', now)).at[0] === at(12, 35));
+    ok('Morning appointment clamps to seven', (await appointment('08:15', now)).at[0] === at(7));
+    ok('Early appointment reminder precedes the visit', (await appointment('06:15', now)).at[0] < at(6, 15));
+    const short = await appointment('08:15', at(8, 10));
+    ok('Short lead fallback still precedes appointment', short.at[0] > at(8, 10) && short.at[0] < at(8, 15));
+    ok('Past appointment never schedules', (await appointment('08:15', at(8, 15))).status === 'past');
+    ok('Midnight appointment never schedules after midnight', !(await appointment('00:00', now)).at.some(t => t >= at(0)));
+    ok('Invalid appointment time uses date-only behavior', (await appointment('25:00', now)).at[0] === at(9));
     // Permission denied -> clear reason
     pending.clear(); perm = 'denied'; answer = 'denied';
     const r4 = await scheduleDeadlineReminderResult(hotel, 'Hotel', 'soon', 'today', [3, 0], now);

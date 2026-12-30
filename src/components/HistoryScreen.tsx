@@ -1,5 +1,5 @@
 import { useUpdateBlocker, duringWrite } from '../lib/update';
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { cancelCardReminders, isNative } from '../lib/native';
 import { CARD_STATUSES, DOC_TYPES, type CardStatus, type DocType, type SavedCard, type UiLangCode } from '../lib/types';
 import { listCards, deleteCard, saveCard } from '../lib/db';
@@ -60,8 +60,11 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
     setShowManual(true);
   };
 
+  const submitting = useRef(false);
+  const [manualPending, setManualPending] = useState(false);
   const saveManual = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
     if (!mTitle.trim()) return setManualError(tv11(userLanguage, 'title_required'));
     if (cards && coreLimited(pro.owned) && !canSaveAnother(pro.owned, cards.length)) {
       setWall(true);
@@ -83,10 +86,24 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
       notes: mNotes,
       userLanguage,
     });
-    try { await duringWrite(() => saveCard(item)); } catch { setManualError(tv11(userLanguage, 'storage_error')); return; }
+    submitting.current = true;
+    setManualPending(true);
+    try {
+      if (coreLimited(pro.owned) && !canSaveAnother(pro.owned, (await listCards()).length)) {
+        setWall(true);
+        return;
+      }
+      await duringWrite(() => saveCard(item));
+      await refresh();
+    } catch {
+      setManualError(tv11(userLanguage, 'storage_error'));
+      return;
+    } finally {
+      submitting.current = false;
+      setManualPending(false);
+    }
     setMTitle(''); setMSender(''); setMDeadline(''); setMAmount(''); setMRef(''); setMNotes(''); setMStatus('action_required');
     setShowManual(false);
-    refresh();
   };
 
   const handleDelete = async (id: string) => {
@@ -256,8 +273,8 @@ export default function HistoryScreen({ onOpen, onDeleted, userLanguage }: { onD
                 <input type="text" value={mNotes} onChange={(e) => setMNotes(e.target.value)} placeholder={tv11(userLanguage, 'manual_notes')} />
               </label>
               <div className="row-btns" style={{ marginTop: 12 }}>
-                <button type="submit" className="btn small primary" data-testid="manual-save">{tv11(userLanguage, 'manual_save')}</button>
-                <button type="button" className="btn small ghost" onClick={() => { setShowManual(false); setManualError(''); }} data-testid="manual-cancel">{t('cancel')}</button>
+                <button type="submit" className="btn small primary" disabled={manualPending} data-testid="manual-save">{tv11(userLanguage, 'manual_save')}</button>
+                <button type="button" className="btn small ghost" onClick={() => { setShowManual(false); setManualError(''); }} disabled={manualPending} data-testid="manual-cancel">{t('cancel')}</button>
               </div>
             </form>
           )}

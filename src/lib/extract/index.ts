@@ -25,8 +25,10 @@ export function extractRules(rawText: string, opts: { userLanguage: Lang; docLan
     : { value: detected.value, snippet: null, confidence: detected.confidence, note: detected.value ? 'Detected from common words in the text.' : 'Could not detect the language.' };
   const docType = detectDocType(text);
   const type: DocType = docType.value ?? 'unknown';
-  const dl = findDeadline(text, type, docLanguage.value, opts.repairYears ?? (opts.ocrConfidence !== 100));
-  const amount = findMoney(text, type, dl.field.value);
+  const repairYears = opts.repairYears ?? (opts.ocrConfidence !== 100);
+  let dl = findDeadline(text, type, docLanguage.value, repairYears);
+  const { reducedClause, ...amount } = findMoney(text, type, dl.field.value);
+  if (reducedClause) dl = findDeadline(text, type, docLanguage.value, repairYears, reducedClause);
   const reference = findReference(text);
   const card: ActionCard = {
     id: newId(),

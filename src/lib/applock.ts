@@ -15,6 +15,11 @@ export interface AppLockConfig {
   lockOnBackground: boolean;
 }
 
+export const RESET_KEY = 'letterscan.reset.v1';
+export function resetMarker() {
+  try { return localStorage.getItem(RESET_KEY); } catch { return null; }
+}
+
 export const APP_LOCK_KEY = 'letterscan.applock.v1';
 
 export function pinChanged(previous: AppLockConfig, next: AppLockConfig): boolean {
@@ -153,6 +158,8 @@ export async function resetForgottenPin(clearData: () => Promise<void>): Promise
   await clearData();
   if ('caches' in window) await caches.delete('share-target').catch(() => {});
   try { localStorage.removeItem('actioncard.settings.v1'); } catch { /* ignore */ }
+  // Publish before disabling the PIN so a lock event can never reveal a stale tab.
+  localStorage.setItem(RESET_KEY, String(Date.now()));
   disableAppLock();
   location.reload();
 }

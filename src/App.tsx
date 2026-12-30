@@ -26,12 +26,12 @@ import CardView from './components/CardView';
 import HistoryScreen from './components/HistoryScreen';
 import SettingsScreen from './components/SettingsScreen';
 import { LockScreen } from './components/LockScreen';
-import { APP_LOCK_KEY, pinChanged, resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
+import { RESET_KEY, resetMarker, APP_LOCK_KEY, pinChanged, resetForgottenPin, loadAppLock, shouldRelockAfterBackground, type AppLockConfig } from './lib/applock';
 import { Paywall, ProCtx, reminderDaysFor, SaveLimitDialog } from './components/ProPanel';
 import { tv11 } from './lib/v11-copy';
-import { PRO_ENABLED, listenForProChanges, proExpiry, refreshPro } from './lib/pro';
+import { activeProPlan, PRO_ENABLED, listenForProChanges, proExpiry, refreshPro } from './lib/pro';
 import { type SessionCard, afterSave, rememberCurrent, restoreCurrent, requestPersistentStorage } from './lib/session';
-import { setBusyCheck, idleNow } from './lib/update';
+import { isUpdateBlocked, useUpdateBlocked, setBusyCheck, idleNow } from './lib/update';
 import ProcessingView from './components/ProcessingView';
 import { IconCamera, IconStack, IconGear, IconBack } from './components/Icons';
 import { UiLang, makeT } from './lib/i18n';
@@ -48,6 +48,12 @@ type Tab = 'scan' | 'history' | 'settings';
 export type Current = SessionCard;
 
 export default function App() {
+  // Remount the entire tree on erase, including History's cached rows and any open forms.
+  const [marker, setMarker] = useState(resetMarker);
+  return <AppSession key={marker} marker={marker} onReset={setMarker} />;
+}
+
+function AppSession({ marker, onReset }: { marker: string | null; onReset: (value: string | null) => void }) {
   const [tab, setTab] = useState<Tab>('scan');
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [current, setCurrent] = useState<Current | null>(() => restoreCurrent());
@@ -61,7 +67,7 @@ export default function App() {
   const answer = (v: boolean) => { if (ask?.kind !== 'page') ask?.resolve(v); setAsk(null); };
   // free Core limits: paywall with the scan-limit notice, or the save-limit choice (replace / Pro)
   const [limitWall, setLimitWall] = useState<'scans' | null>(null);
-  const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: () => void; reject: (reason: unknown) => void } | null>(null);
+  const [saveAsk, setSaveAsk] = useState<{ c: Current; replace: SavedCard | null; resolve: (saved: boolean) => void; reject: (reason: unknown) => void } | null>(null);
   const [lockCfg, setLockCfg] = useState<AppLockConfig>(() => loadAppLock());
   const [locked, setLocked] = useState<boolean>(lockCfg.enabled);
   const [incoming, setIncoming] = useState<IncomingDocument[]>([]);
@@ -77,8 +83,20 @@ export default function App() {
   const [deferred, setDeferred] = useState(0);
   const hiddenAtRef = useRef<number | null>(null);
 
+  const wasReset = () => {
+    const latest = resetMarker();
+    if (latest === marker) return false;
+    dataRevision.current++;
+    currentRef.current = null;
+    stopSpeaking();
+    void rememberCurrent(null);
+    onReset(latest);
+    return true;
+  };
+
   useEffect(() => {
     const syncLock = () => {
+      if (wasReset()) return loadAppLock();
       const prev = lockCfgRef.current;
       const latest = loadAppLock();
       lockCfgRef.current = latest;
@@ -88,9 +106,10 @@ export default function App() {
       return latest;
     };
     const onStorage = (event: StorageEvent) => {
-      if (event.key === APP_LOCK_KEY || event.key === null) syncLock();
+      if (event.key === RESET_KEY || event.key === APP_LOCK_KEY || event.key === null) syncLock();
     };
     window.addEventListener('storage', onStorage);
+    syncLock();
     const visibility = (active: boolean) => {
       setForeground(active);
       if (!active) {
@@ -167,7 +186,8 @@ export default function App() {
   const ul = settings.userLanguage;
   const t = makeT(ul);
   const [expiry, setExpiry] = useState(proExpiry);
-  const syncPro = () => setExpiry(proExpiry());
+  const [activePlan, setActivePlan] = useState(activeProPlan);
+  const syncPro = () => { setExpiry(proExpiry()); setActivePlan(activeProPlan()); };
   const proOwned = expiry > Date.now();
   useEffect(() => {
     if (!PRO_ENABLED || !isNative()) return;
@@ -202,20 +222,21 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [expiry, foreground, proOwned]);
   useEffect(() => { document.documentElement.dataset.theme = proOwned ? settings.theme ?? 'default' : 'default'; }, [proOwned, settings.theme]);
-  const pro = { owned: proOwned, syncPro, reminderDays: reminderDaysFor(settings, proOwned) };
+  const pro = { owned: proOwned, activePlan, syncPro, reminderDays: reminderDaysFor(settings, proOwned) };
   useEffect(() => { document.documentElement.lang = ul; document.documentElement.dir = RTL_LANGS.includes(ul) ? 'rtl' : 'ltr'; }, [ul]);
 
   // One transfer/scan at a time. Keep the head for quota blocks, failed reads and retries.
+  const blocked = useUpdateBlocked();
   const queue = importAvailability({
     entitlementReady, foreground, locked, current, paused,
-    scanning: !!(progress || limitWall || ask), saving: !!(saving || saveAsk),
+    scanning: !!(blocked || progress || limitWall || ask), saving: !!(saving || saveAsk),
   });
   const removeIncoming = (item: IncomingDocument) => {
     setIncoming(files => files.filter(file => file !== item));
   };
   async function openNext() {
     const item = incoming[0];
-    if (!item || !queue.next || opening.current || hiddenAtRef.current !== null) return;
+    if (!item || isUpdateBlocked() || !queue.next || opening.current || hiddenAtRef.current !== null) return;
     setPaused(true);
     if (!canScan(proOwned)) { setLimitWall('scans'); return; }
     opening.current = true;
@@ -392,8 +413,10 @@ export default function App() {
     });
   }
 
-  async function startPhotoCard(result: Awaited<ReturnType<typeof readPhoto>>, revision: number, sample = false) {
-    if (revision !== dataRevision.current || currentRef.current !== current) return;
+  async function startPhotoCard(result: Awaited<ReturnType<typeof readPhoto>>, revision: number, sample = false, originalId?: string) {
+    const stillCurrent = () => revision === dataRevision.current && (originalId
+      ? currentRef.current?.card.id === originalId : currentRef.current === current);
+    if (!stillCurrent()) return;
     if (!sample && !canScan(proOwned)) { setLimitWall('scans'); return; }
     const limited = coreLimited(proOwned);
     const { thumb, photo, ocr, qr } = result;
@@ -405,7 +428,7 @@ export default function App() {
     card.pages = [{ text: ocr.text, confidence: ocr.confidence }];
     if (qr) card.payQr = qr;
     const finished = await finish(card, ocr.confidence);
-    if (revision !== dataRevision.current || currentRef.current !== current) return;
+    if (!stillCurrent()) return;
     setCameFrom('scan');
     setCurrent({ card: finished, thumbnail: thumb, photo, saved: false });
     if (!sample && limited && shouldCountScan(card.ocrText)) countScan(); // counted only once readable text was extracted
@@ -424,21 +447,36 @@ export default function App() {
       if (!(await photoLooksOk(file))) return;
       const docLang = c.card.docLanguage.value ?? c.card.readLanguage ?? null;
       const result = await readPhoto(file, docLang ?? settings.docLanguage);
-      if (revision !== dataRevision.current || currentRef.current !== c) return;
+      if (revision !== dataRevision.current || currentRef.current?.card.id !== c.card.id) return;
       const { photo, ocr, qr } = result;
       const page = { text: ocr.text, confidence: ocr.confidence };
       const warning = classifyAddedPage(c.card, page);
       if (warning) {
         const choice = await new Promise<PageChoice>(resolve => setAsk({ kind: 'page', warning, resolve }));
         if (choice === 'skip') return;
-        if (choice === 'new') return startPhotoCard(result, revision);
+        if (choice === 'new') {
+          const original = currentRef.current;
+          if (revision !== dataRevision.current || original?.card.id !== c.card.id) return;
+          if (!canScan(proOwned)) { setLimitWall('scans'); return; }
+          try {
+            if (!original.saved && !await whileSaving(() => save(original))) return;
+          } catch (e) {
+            setError(t('save_error', { msg: String(e) }));
+            return;
+          }
+          return startPhotoCard(result, revision, false, original.card.id);
+        }
       }
       const pinned = c.card.docLanguage.edited ? c.card.docLanguage.value : ruleLang(settings.docLanguage);
       let card = addPage(c.card, page, pinned, qr, warning);
       if (c.card.readLanguage) card = withReadLanguage(card, c.card.readLanguage);
-      card = keepEdits(c.card, await finish(card, card.ocrConfidence), warning);
-      if (revision !== dataRevision.current || currentRef.current !== c) return;
-      setCurrent({ ...c, card, morePhotos: [...(c.morePhotos ?? []), photo], existing: c.saved || c.existing, saved: false });
+      const finished = await finish(card, card.ocrConfidence);
+      if (revision !== dataRevision.current) return;
+      setCurrent(latest => {
+        if (!latest || latest.card.id !== c.card.id) return latest;
+        return { ...latest, card: keepEdits(latest.card, finished, warning),
+          morePhotos: [...(latest.morePhotos ?? []), photo], existing: latest.saved || latest.existing, saved: false };
+      });
     });
   }
 
@@ -452,14 +490,15 @@ export default function App() {
       .catch(() => setError(tv11(ul, 'cancel_failed')));
   }, [current?.card.id, foreground, saving]);
 
-  async function whileSaving(work: () => Promise<void>) {
+  async function whileSaving<T>(work: () => Promise<T>) {
     setSaving(n => n + 1);
-    try { await work(); } finally { setSaving(n => n - 1); }
+    try { return await work(); } finally { setSaving(n => n - 1); }
   }
 
   function persist(c: Current, replace?: SavedCard, submitted = c) {
     const task = writes.current.then(async () => {
       const previous = await getCard(c.card.id);
+      if (resetMarker() !== marker) throw new Error('This session was reset.');
       const before = previous?.card;
       if (previous?.photo && !c.photo) {
         c = { ...c, photo: previous.photo, morePhotos: [...(previous.morePhotos ?? []), ...(c.morePhotos ?? [])] };
@@ -492,7 +531,7 @@ export default function App() {
     setCurrent(null);
     setCameFrom('scan');
     setError(null);
-    saveAsk?.resolve();
+    saveAsk?.resolve(false);
     setSaveAsk(null);
     return warnings.join(' ');
   }
@@ -502,12 +541,12 @@ export default function App() {
       const list = await listCards();
       if (!list.some((s) => s.id === c.card.id) && !canSaveAnother(proOwned, list.length)) {
         // free Core keeps 1 saved letter: offer to replace it (only when exactly one is saved) or Pro; the card stays open
-        await new Promise<void>((resolve, reject) => setSaveAsk({ c, reject, replace: list.length === FREE_SAVED_LETTERS ? list[0] : null, resolve }));
-        return;
+        return new Promise<boolean>((resolve, reject) => setSaveAsk({ c, reject, replace: list.length === FREE_SAVED_LETTERS ? list[0] : null, resolve }));
       }
     }
     await persist(c);
     requestPersistentStorage(); // ask the browser not to evict saved cards (best effort)
+    return true;
   }
 
   const [cameFrom, setCameFrom] = useState<Tab>('scan');
@@ -526,6 +565,7 @@ export default function App() {
   const closeCard = () => { if (history.state?.lsCard) history.back(); else closeCardNow(); };
 
   if (locked) return <LockScreen key={lockCfg.salt} config={lockCfg} userLanguage={ul} onUnlock={() => {
+    if (wasReset()) return;
     const latest = loadAppLock();
     setLockCfg(latest);
     setLocked(pinChanged(lockCfg, latest));
@@ -575,7 +615,8 @@ export default function App() {
                 await reconcileCardReminders(current.card, card);
               }
             }}
-            onSave={() => whileSaving(() => save(current))}
+            saving={saving > 0}
+            onSave={async () => { await whileSaving(() => save(current)); }}
             onNew={() => { stopSpeaking(); setCurrent(null); setCameFrom('scan'); setError(null); }}
             onAddPage={handleAddPage}
             error={error}
@@ -609,8 +650,8 @@ export default function App() {
       {saveAsk && <SaveLimitDialog hasOne={!!saveAsk.replace}
         onReplace={async () => { const { c, replace, resolve, reject } = saveAsk;
           setSaveAsk(null);
-          try { if (replace) await persist(c, replace); resolve(); } catch (e) { reject(e); } }}
-        onClose={() => { saveAsk.resolve(); setSaveAsk(null); }} />}
+          try { if (replace) await persist(c, replace); resolve(!!replace); } catch (e) { reject(e); } }}
+        onClose={() => { saveAsk.resolve(false); setSaveAsk(null); }} />}
       {ask?.kind === 'send' && <SendPreview text={ask.text} items={ask.items} onSend={() => answer(true)} onCancel={() => answer(false)} />}
     </div>
 

@@ -88,11 +88,17 @@ const BARE_LABELS = ['credit due to you', 'credit balance', 'total due', 'amount
   'importe a pagar', 'total a pagar', 'a pagar', 'importe', 'importo da pagare', 'totale da pagare', 'da pagare', 'importo', 'totale', 'valor a pagar', 'valor', 'montante'];
 const RE_BARE = new RegExp(String.raw`(^|[^a-z])(${[...BARE_LABELS].sort((a, b) => b.length - a.length).join('|')})[^\S\n]*:?[^\S\n]*\(?${NUM}${END_NUM}`, 'g');
 
+const CARD_METHOD = /\b(?:credit(?:\s*[-/]\s*|\s+(?:(?:or|and)\s+)?)(?:cards?|debit)|kreditkarten?|cartes? de credit|tarjetas? de credito|cart[ae] di credito|cartao de credito|cartoes de credito)\b/g;
+
 function isCredit(f: string, start: number, end: number): boolean {
   const before = f.slice(f.lastIndexOf('\n', start - 1) + 1, start).trimEnd();
   const lineEnd = f.indexOf('\n', end);
   const after = f.slice(end, lineEnd < 0 ? f.length : lineEnd).trimStart();
-  if (/[-−]$|\b(?:cr|credit(?: balance| due to you)?)\s*:?$/.test(before) || /^(?:[-−]|(?:cr|credit)\b)/.test(after)) return true;
+  // Mask payment instruments before checking either side for accounting labels.
+  const prefix = before.replace(CARD_METHOD, 'card');
+  const suffix = after.replace(CARD_METHOD, 'card');
+  if (/[-−]$|\b(?:cr|credit(?: balance| due to you)?)\s*:?$/.test(prefix)
+    || /^[-−][ ]*(?:$|[|;\t\r])/.test(after) || /^(?:cr|credit)\b/.test(suffix)) return true;
   // Accounting parentheses enclose a balance or a standalone amount. A price in
   // explanatory prose ("80 % des Gesamtpreises (729,60 EUR)") is still positive.
   return (before.trim() === '(' && /^\)[.,;]?$/.test(after))
@@ -159,7 +165,8 @@ export function findAmounts(text: string): Cand[] {
   return scanAmounts(text).filter(c => !c.credit);
 }
 
-const HISTORICAL = /\b(?:previous (?:amount|balance|total|credit|refund)|saldo anterior|solde precedent|vorheriges guthaben|credito precedente|(?:last|previous|prior) payment|(?:letzte|vorherige) zahlung|(?:dernier paiement|paiement precedent)|(?:ultimo|anterior) pago|pago anterior|ultimo pagamento|pagamento (?:anterior|precedente))\b/;
+const HISTORICAL = /\b(?:(?:last|previous|prior) (?:bill|invoice|amount|balance|total|credit|refund)|(?:vorherige|letzte) rechnung|facture precedente|factura anterior|fattura precedente|fatura anterior|saldo anterior|solde precedent|vorheriges guthaben|credito precedente|(?:last|previous|prior) payment|(?:letzte|vorherige) zahlung|(?:dernier paiement|paiement precedent)|(?:ultimo|anterior) pago|pago anterior|ultimo pagamento|pagamento (?:anterior|precedente))\b/;
+const APPLIED = /\b(?:applied|deducted|verrechnet|abgezogen|deduite?|aplicad[oa]|detratt[oa]|deduzid[oa])\b/;
 const BALANCE = /\b(?:balance|amount due|saldo|solde|kontostand|rechnungsbetrag|betrag|montant|importe|importo|valor)\b/;
 
 // Look for the label belonging to the amount, not a heading above a
@@ -170,9 +177,11 @@ const ZERO_DUE = /\b(?:amount due|balance due|total due|to pay|zu zahlen|zahlbet
 const NEW_RENT = /\b(?:new (?:monthly )?rent|neue (?:monatliche )?(?:miete|kaltmiete)|neue monatsmiete|nouveau loyer|nuevo alquiler|nueva renta|nuovo (?:canone|affitto)|nova renda)\b/;
 const MONTHLY = /\b(?:monthly|per month|monatlich\w*|pro monat|monatsmiete|mensuel\w*|par mois|mensual|al mes|mensile|al mese|mensal|por mes)\b/;
 const REDUCED = /\b(?:reduced (?:to|amount|fine)|early[- ]payment|discount(?:ed)?|skonto|erma[ßs]s?igt\w*|amende minoree|montant reduit|pronto pago|descuento|reduccion|(?:importe|pago) reducido|misura ridott[ao]|(?:importo|pagamento) ridotto|pagamento voluntario|reducao|desconto)\b/;
+const SAVING = /\b(?:discount|rabatt|skonto|remise|descuento|sconto|desconto|reduction)\b/;
+const REDUCED_TOTAL = /\b(?:reduced (?:amount|total|price|fine|to)|discounted (?:amount|total|price)|amount if paid early|erma[ßs]s?igt\w* betrag|montant reduit|amende minoree|importe reducido|(?:multa|importe|total) con (?:un )?descuento|importo ridotto|valor reduzido)\b/;
 const FULL = /\b(?:full (?:amount|fine|price)|regular amount|voller betrag|gesamtbetrag|bussgeld|bußgeld|amende forfaitaire|montant normal|importe (?:completo|integro|total)|importo (?:intero|pieno)|valor (?:integral|total))\b/;
 
-export function findMoney(text: string, docType: DocType, deadline?: string | null): ActionCard['amount'] {
+export function findMoney(text: string, docType: DocType, deadline?: string | null): ActionCard['amount'] & { reducedClause?: { start: number; end: number } } {
   const cands = scanAmounts(text);
   if (!cands.length) return { value: null, snippet: null, confidence: null };
   const f = foldDoc(text);
@@ -193,7 +202,11 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
     if (g && 1.5 > score) { score = 1.5; cueStart = g.start; close = g.dist <= 25; }
     const lo = nearestCueBefore(f, c.start, reLower, Math.min(win, 40));
     if (lo) score -= 1;
-    const label = f.slice(Math.max(prevEnd, f.lastIndexOf('\n', c.start - 1) + 1), c.start);
+    // Use the printed label here. Fuzzy OCR repair can change one language's words
+    // into another's (for example Italian "fattura" into Spanish "factura").
+    const label = fold(text.slice(prevEnd, c.start)).split(/[\n;|]|\.\s+(?=\p{L})/u).pop()!;
+    const following = f.slice(c.end, cands[i + 1]?.start)
+      .split(/[;|]|\.\s+(?=\p{L})|\n(?!if paid\b|early[- ]payment deadline\b|bei zahlung bis\b|por pronto pago\b)/u, 1)[0];
     if ((c.amount === 0 && (BALANCE.test(label) || RE_TOTAL_LINE.test(label)))
       || (c.credit && /\b(?:balance|credit due to you)\b/.test(label))) {
       score = Math.max(score, 3);
@@ -208,23 +221,36 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
       || /\b(?:rent (?:will )?(?:increase[sd]?|rise[sd]?) to|miete (?:erhoht sich|steigt) auf|loyer (?:passe|porte) a|alquiler (?:sube|aumenta) a|canone passa a|renda passa para)\s*$/.test(context));
     // A discount in currency can be the saving itself. Require evidence
     // of a payable reduced price, with a date, before overriding totals.
-    const early = REDUCED.test(context) || /^\s*(?:with (?:an? )?early payment discount|if paid (?:within|by)|bei zahlung bis|por pronto pago)/.test(tail)
+    const saving = (SAVING.test(label) || /^\s*(?:discount|rabatt|skonto|remise|descuento|sconto|desconto)\b/.test(following))
+      && !REDUCED_TOTAL.test(label);
+    const early = REDUCED_TOTAL.test(label) || REDUCED.test(context) || /^\s*(?:with (?:an? )?early payment discount|if paid (?:within|by)|bei zahlung bis|por pronto pago)/.test(tail)
       || (/\bverwarnungsgeld\b/.test(context) && /^\s*(?:bei zahlung )?(?:bis|innerhalb)/.test(tail))
       || (/\bentro \d+ giorni\b/.test(context) && /-\d+\s*%/.test(context));
     const reduced = !!deadline && (bill || docType === 'parking_fine') && !paid && !c.credit && c.amount > 0
-      && early && !FULL.test(context) && !/\b(?:discount|descuento|skonto|reduction|desconto)(?: (?:of|de|von))?\s*:?\s*$/.test(context);
+      && early && !FULL.test(context) && !saving;
     const full = FULL.test(context);
     const specific = credit || newRent || reduced || settled;
     if (specific) {
       score = 7;
       close = true;
     }
-    const historical = HISTORICAL.test(label);
-    if (historical) score -= 5;
-    return { c, score, cueStart, close, historical, specific, credit, newRent, reduced, full };
+    const historical = HISTORICAL.test(label) || ((credit || c.credit || REFUND_CUE.test(label) || /\bcredit\b/.test(label.replace(CARD_METHOD, 'card')))
+      && (APPLIED.test(label) || APPLIED.test(following)));
+    const payment = /\b(?:paid|bezahlt|paye|pagado|pagato|pago)\s*:?\s*$/.test(label);
+    const payable = !credit && !c.credit && ZERO_DUE.test(label);
+    const reducedClause = reduced ? { start: c.start - label.length, end: c.end + following.length } : undefined;
+    return { c, score, saving, payment, payable, reducedClause, cueStart, close, historical, specific, credit, newRent, reduced, full };
   });
   // Implausible picks: "1" / "$1" without decimals and without a strong cue is almost always OCR junk.
-  const usable = scored.filter((x) => x.score >= 3 || x.c.amount >= 2 || (x.c.amount > 0 && x.c.decimals));
+  const eligible = scored.filter(x => !x.historical && !x.saving);
+  if (!eligible.length) return { value: null, snippet: null, confidence: null };
+  const usable = eligible.filter(x => x.score >= 3 || x.c.amount >= 2 || (x.c.amount > 0 && x.c.decimals));
+  // An explicit outstanding total takes precedence over a separate credit entry.
+  const outstanding = usable.some(x => x.payable && !usable.some(p => p.payment && p.c.start > x.c.end
+    && p.c.currency === x.c.currency && p.c.amount >= x.c.amount));
+  if (outstanding) {
+    for (const x of usable) if (x.credit || x.c.credit) x.score = 0;
+  }
   if (!usable.length) return { value: null, snippet: null, confidence: null, note: 'Only implausible amounts were read (e.g. a stray "1"); check the document.' };
   // equal scores: prefer an amount printed with decimals (35,00 €) over a bare number
   usable.sort((a, b) => b.score - a.score || Number(!!b.c.decimals) - Number(!!a.c.decimals));
@@ -232,7 +258,7 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
   const notes: string[] = [];
   let forceLow = false;
   // No cue at all: prefer the document's main currency (a lone "$" in a euro document is usually a misread symbol).
-  const current = usable.filter(x => !x.historical && !x.c.credit);
+  const current = usable.filter(x => !x.credit && !x.c.credit);
   if (top.score < 1.5 && !top.c.credit) {
     const cnt = new Map<string, number>();
     for (const x of current) cnt.set(x.c.currency, (cnt.get(x.c.currency) ?? 0) + 1);
@@ -249,14 +275,15 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
   // listed directly above it is what has to be paid, unless the top pick is a deposit/penalty AND the text never
   // refers to the total elsewhere ("el total a pagar debe abonarse...").
   const tot = !top.specific && totalOverride(text, f, cands, top.c, docType, top.score);
-  if (tot) { top = scored.find((x) => x.c === tot)!; forceLow = false; notes.length = 0; }
+  const total = usable.find(x => x.c === tot);
+  if (total) { top = total; forceLow = false; notes.length = 0; }
   // A "Total" line below the pick whose amount could not be read: the pick is probably just one row of the table.
   else if (!top.specific && unreadableTotalBelow(f, cands, top.c)) { forceLow = true; notes.push('A total line below this amount could not be read; the total may be different.'); }
   // A hyphen that joins a range or a following date ("$10-$20", "$50.00 - 12/12/2026") is not a credit sign.
   const before = f.slice(f.lastIndexOf('\n', top.c.start - 1) + 1, top.c.start).trimEnd();
   const after = f.slice(top.c.end).split('\n', 1)[0].trimStart();
   const range = /\d\s*[-−]$/.test(before) || /^[-−]\s*(?:\d|[€£$])/.test(after);
-  if (top.historical || (top.c.credit && range)) return { value: null, snippet: snippetFor(text, top.c.start, top.c.end), confidence: null, credit: top.c.credit };
+  if (range) return { value: null, snippet: snippetFor(text, top.c.start, top.c.end), confidence: null, credit: top.c.credit };
   if (top.c.lostDecimal) notes.push('The decimal separator was not readable; check the amount.');
   // "$8450" that may have lost its decimal point: another amount on the page with exactly the cents reading (a total,
   // a previous balance) settles it. Otherwise both readings are kept and the card says to check the letter.
@@ -270,7 +297,7 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
   }
   // Never calculate an unprinted price. Prefer a labelled ordinary fine
   // over a subsequent late penalty, and avoid guessing among other rows.
-  const larger = usable.filter(x => !x.historical && !x.c.credit && x.c.currency === top.c.currency
+  const larger = usable.filter(x => !x.credit && !x.c.credit && x.c.currency === top.c.currency
     && x.c.amount > top.c.amount && !x.c.maybeNoDecimal && !x.c.lostDecimal);
   const full = top.reduced && (larger.find(x => x.full) ?? (larger.length === 1 && usable.length === 2 && docType === 'parking_fine' ? larger[0] : undefined));
   const runner = usable.find((x) => x !== top);
@@ -285,6 +312,7 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
     value: alt !== undefined ? { amount: top.c.amount, currency: top.c.currency, alt } : { amount: top.c.amount, currency: top.c.currency },
     ...((top.c.credit || top.credit) && { credit: true }),
     ...(top.newRent && { newRent: true, monthly: MONTHLY.test(f) }),
+    ...(top.reducedClause && { reducedClause: top.reducedClause }),
     ...(full && { fullAmount: full.c.amount }),
     snippet: snippetFor(text, top.c.start, top.c.end, top.cueStart),
     confidence,

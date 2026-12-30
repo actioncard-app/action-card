@@ -179,7 +179,7 @@ const EXPIRY_CUES = [
   'valido fino al', 'fine contratto', 'valido ate', 'fim do contrato',
   'exp', 'expiry', 'expiry date', 'use by', 'use before', 'best before', 'verwendbar bis', 'verw. bis', 'verw bis', 'haltbar bis', 'verfall', 'a utiliser avant', 'utiliser avant', 'peremption', 'date de peremption', 'cad', 'caducidad', 'fecha de caducidad', 'scad', 'scadenza', 'da usare entro', 'val', 'validade', 'prazo de validade', 'usar antes de'];
 const WEAK_APPT_CUES = ['el dia', 'il giorno', 'o dia', 'le jour', 'on the day', 'am tag'];
-const APPOINTMENT_CUES = ['agendamento', 'marcacao', 'appointment', 'interview', 'scheduled for', 'termin', 'vorsprache', 'rendez-vous', 'convocation', 'cita', 'cita previa', 'appuntamento', 'colloquio', 'marcada para', 'entrevista', 'agendado para', 'agendada para'];
+const APPOINTMENT_CUES = ['agendamento', 'marcacao', 'appointment', 'interview', 'termin', 'vorsprache', 'rendez-vous', 'convocation', 'cita', 'cita previa', 'appuntamento', 'colloquio', 'marcada para', 'entrevista', 'agendado para', 'agendada para'];
 const NEGATIVE_CUES = [
   'tatzeit', 'tattag', 'tatdatum', 'datum des bescheids', 'bescheiddatum', 'ausgestellt', 'ausgestellt am', 'ausstellungsdatum', 'datum', 'geburtsdatum', 'geboren', 'abflug', 'ankunft', 'anreise', 'abreise', 'einzug',
   'date of issue', 'issued', 'issued on', 'date of birth', 'born', 'departure', 'arrival', 'check-in', 'check-out', 'move-in date', 'offence date', 'date of offence', 'dated', 'date',
@@ -190,7 +190,9 @@ const NEGATIVE_CUES = [
 ];
 const reDeadline = phraseRe(DEADLINE_CUES.map(fold));
 const reExpiry = phraseRe(EXPIRY_CUES);
-const reAppt = phraseRe(APPOINTMENT_CUES);
+const reExplicitAppt = phraseRe(APPOINTMENT_CUES);
+const reAppt = phraseRe([...APPOINTMENT_CUES, 'scheduled for']);
+const PAYMENT_CONTEXT = /\b(?:payments?|direct debit|charges?|billing|withdrawals?|transfers?|debits?)\b/;
 const reWeakAppt = phraseRe(WEAK_APPT_CUES);
 const reNeg = phraseRe(NEGATIVE_CUES);
 
@@ -208,12 +210,12 @@ function appointmentTime(tail: string) {
   // Only bridge isolated OCR glyphs when an explicit time label follows.
   const prefix = /^[\s,|/-]*(?:(?:[a-z0-9][\s,|/-]+){0,4}(?:alle\s+ore|a\s+las|time|uhrzeit|hora|heure|orario|ora|ore|at|um|alle|as|a)\s*:?\s*(?=\d))?/.exec(tail)![0];
   if (prefix.length > 48 || (prefix.match(/\n/g)?.length ?? 0) > 1) return;
-  const match = /^([01]?\d|2[0-3])[ \t]*(?:[:h.][ \t]*([0-5]\d)(?!\.\d)(?:[ \t]*(am|pm|uhr|h))?|(?:uhr|h)(?![ \t]*\d))\b/.exec(tail.slice(prefix.length));
+  const match = /^([01]?\d|2[0-3])[ \t]*(?:[:h.][ \t]*([0-5]\d)(?!\.\d)(?:[ \t]*([ap]\.?[ \t]*m|uhr|h))?|(?:uhr|h)(?![ \t]*\d))\b/.exec(tail.slice(prefix.length));
   if (!match) return;
   const [, hour, minute = '00', suffix] = match;
-  const meridian = suffix === 'am' || suffix === 'pm' ? suffix : undefined;
+  const meridian = suffix?.[0] === 'a' || suffix?.[0] === 'p' ? suffix[0] : undefined;
   if (meridian && (+hour > 12 || !+hour)) return;
-  const value = pad(meridian ? +hour % 12 + (meridian === 'pm' ? 12 : 0) : +hour) + ':' + minute;
+  const value = pad(meridian ? +hour % 12 + (meridian === 'p' ? 12 : 0) : +hour) + ':' + minute;
   return { value, length: prefix.length + match[0].length };
 }
 
@@ -243,7 +245,10 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
       ?? (label ? { start: c.start - label[0].length, dist: 0, cue: label[0] }
         : after ? { start: c.start, dist: 0, cue: after[0] } : null);
     const ex = nearestCueBefore(f, c.start, reExpiry, window);
-    const ap = nearestCueBefore(f, c.start, reAppt, Math.min(window, 70));
+    const financial = ['utility_bill', 'debt_collection', 'parking_fine', 'rent_notice'].includes(docType)
+      || PAYMENT_CONTEXT.test(clause) || PAYMENT_CONTEXT.test(f.slice(c.end, c.end + 60).split(/[\n;.!?]/, 1)[0]);
+    const appointmentCue = financial ? reExplicitAppt : reAppt;
+    const ap = nearestCueBefore(f, c.start, appointmentCue, Math.min(window, 70));
     const wa = nearestCueBefore(f, c.start, reWeakAppt, Math.min(window, 20));
     const ng = nearestCueBefore(f, c.start, reNeg, Math.min(window, 40));
     let best: Scored = { c, score: 0, kind: 'deadline', dist: 999 };
@@ -267,7 +272,7 @@ function findAbsoluteDeadline(text: string, docType: DocType, cands: DateCand[],
     if (/^\s*[A-ZÀ-Ý][\p{L}\- ]{1,30},\s*(le|den|am|il)?\s*$/u.test(text.slice(li.start, c.start))) best.score -= 2;
     // A heading can own a labelled date on the next line. Do not let it
     // reach across another date or absorb labels like "Date of birth".
-    const heading = nearestCueBefore(f, c.start, reAppt, context.length);
+    const heading = nearestCueBefore(f, c.start, appointmentCue, context.length);
     if (heading && !dl && !ex && c.precision === 'day') {
       const time = appointmentTime(f.slice(c.end, Math.min(c.end + 72, cands[i + 1]?.start ?? f.length)));
       const gap = f.slice(heading.start + heading.cue.length, c.start);
@@ -320,7 +325,7 @@ export function selectDeadline(d: OtherDeadline): ActionCard['deadline'] {
   return { value: d.iso, kind: d.kind, appointmentTime: d.appointmentTime, snippet: d.snippet, calc: d.calc, note: d.note, confidence: 'low', selected: true };
 }
 
-export function findDeadline(text: string, docType: DocType, docLang: string | null, repairYears = true): DeadlineResult {
+export function findDeadline(text: string, docType: DocType, docLang: string | null, repairYears = true, preferred?: { start: number; end: number }): DeadlineResult {
   const cands = findDates(text, { repairYears, englishUS: (docLang === 'en' || !docLang) && usesUsDates(text) });
   // Numeric dates in these rule languages conventionally use day first.
   // Keep the ambiguity warning for English and unidentified documents.
@@ -333,16 +338,32 @@ export function findDeadline(text: string, docType: DocType, docLang: string | n
     return { field: abs.field, seen: abs.seen, others: [] };
   }
   const rel = findRelativeDeadlines(text, cands);
+  // Keep document-wide anchors for relative rules, even when the price is on another line.
+  const local = (c: { start: number; end: number }) => preferred && c.start >= preferred.start && c.end <= preferred.end;
+  const localDates = preferred && cands.filter(local);
+  const localRelative = preferred && rel.find(r => r.iso && local(r));
   const others: OtherDeadline[] = [];
-  const strongAbsolute = abs.field.value !== null && abs.score >= 1.2 && abs.field.kind !== 'appointment';
+  if (localDates?.length) {
+    const priceDate = findAbsoluteDeadline(text, docType, localDates, false);
+    if (priceDate.field.value && priceDate.field.kind === 'deadline') {
+      if (abs.field.value && abs.field.value !== priceDate.field.value) {
+        others.push({ iso: abs.field.value, kind: abs.field.kind, snippet: abs.field.snippet ?? '', appointmentTime: abs.field.appointmentTime, note: abs.field.note });
+      }
+      abs.field = priceDate.field;
+      abs.score = priceDate.score;
+    }
+  }
+  const earlierAction = docType !== 'medicine_label' && abs.field.kind === 'expiry'
+    && rel.some(r => r.iso && abs.field.value && r.iso < abs.field.value);
+  const strongAbsolute = !earlierAction && !localRelative && abs.field.value !== null && abs.score >= 1.2 && abs.field.kind !== 'appointment';
   if (strongAbsolute || !rel.length) {
     for (const r of rel) others.push({ iso: r.iso, kind: 'deadline', snippet: r.calc.ruleSnippet, calc: r.calc, note: r.note || undefined });
     return { field: abs.field, seen: abs.seen, others };
   }
   // No explicit dated deadline: use the relative one. Prefer one we could compute; among those the earliest.
   const sorted = [...rel].sort((a, b) => (a.iso ? 0 : 1) - (b.iso ? 0 : 1) || (a.iso ?? '').localeCompare(b.iso ?? ''));
-  const main = sorted[0];
-  for (const r of sorted.slice(1)) others.push({ iso: r.iso, kind: 'deadline', snippet: r.calc.ruleSnippet, calc: r.calc, note: r.note || undefined });
+  const main = localRelative || sorted[0];
+  for (const r of sorted.filter(r => r !== main)) others.push({ iso: r.iso, kind: 'deadline', snippet: r.calc.ruleSnippet, calc: r.calc, note: r.note || undefined });
   if (abs.field.value) others.push({ iso: abs.field.value, kind: abs.field.kind, appointmentTime: abs.field.appointmentTime, snippet: abs.field.snippet ?? '', note: abs.field.note });
   const snippet = main.calc.base ? `${main.calc.ruleSnippet}  ‖  ${main.calc.base.snippet}` : main.calc.ruleSnippet;
   return {

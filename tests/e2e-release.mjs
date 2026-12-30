@@ -29,7 +29,7 @@ try {
     window.files = ['one', 'two'].map(token => ({ token, url: 'file:///Documents/Inbox/' + token + '.pdf' }));
     window.check = new Promise(ok => { window.entitlements = ok; });
     const plugins = {
-      App: [], NativePurchases: ['getPurchases', 'getProduct', 'isBillingSupported', 'purchaseProduct'],
+      App: [], VisionOCR: ['supportedLanguages', 'recognize'], NativePurchases: ['getPurchases', 'getProduct', 'isBillingSupported', 'purchaseProduct'],
       OpenIn: ['pending', 'acknowledge'], Filesystem: ['stat', 'readFile'],
       LocalNotifications: ['getPending', 'checkPermissions', 'cancel', 'schedule'],
     };
@@ -44,6 +44,8 @@ try {
       },
       async nativePromise(plugin, method, opts) {
         switch (method) {
+          case 'supportedLanguages': return { languages: ['en-US'] };
+          case 'recognize': return { lines: [{ text: 'Invoice for new services\nCustomer reference: OTHER-8822', confidence: 1, x: 0, y: 0, w: 1, h: 1 }] };
           case 'pending': return { files: window.files };
           // Simulate a bridge still reporting the last URL after a restart.
           case 'acknowledge': return {};
@@ -92,10 +94,18 @@ try {
   await page.evaluate(() => window.entitlements({ purchases: [] }));
   await id('file-input').waitFor({ state: 'attached' });
   await page.waitForFunction(() => !!window.callbacks.appUrlOpen);
+  await id('tab-history').click();
+  await id('saved-view-renewals').click();
+  await id('add-renewal-btn').click();
+  await id('renewal-title').fill('Unfinished renewal');
   await page.evaluate(() => {
     window.files.push({ token: 'oversize', url: 'file:///external/huge.pdf' });
     window.callbacks.appUrlOpen({});
   });
+  await queue.waitFor();
+  assert.equal(await next.isDisabled(), true);
+  assert.equal(await id('renewal-title').inputValue(), 'Unfinished renewal');
+  await id('renewal-form').getByRole('button', { name: 'Cancel' }).click();
   await page.getByText(/File too large/).waitFor();
   assert.equal(await page.evaluate(() => window.reads.length), 0);
   await queue.locator('button').last().click();
@@ -118,6 +128,8 @@ try {
     window.callbacks.transactionUpdated(result.purchases[0]);
   }, owned);
   await id('pro-owned').waitFor();
+  assert.equal(await id('pro-length').getAttribute('data-plan'), 'month');
+  assert.match(await id('pro-renew').innerText(), /every month/);
   assert.equal(await id('pro-msg').count(), 0);
   await id('pro-close').click();
   await id('new-btn').click();
@@ -161,6 +173,101 @@ try {
     document.dispatchEvent(new Event('visibilitychange'));
   }, lock);
   await id('lock-screen').waitFor();
+  // Simulate the other tab's successful erase, including its marker-before-unlock order.
+  await page.evaluate(() => { window.files = []; window.check = Promise.resolve({ purchases: [] }); });
+  await other.evaluate(async () => {
+    const db = await new Promise(ok => { const r = indexedDB.open('action-card'); r.onsuccess = () => ok(r.result); });
+    const tx = db.transaction('cards', 'readwrite');
+    tx.objectStore('cards').clear();
+    await new Promise(ok => { tx.oncomplete = ok; });
+    db.close();
+    localStorage.setItem('letterscan.reset.v1', String(Date.now()));
+    localStorage.removeItem('letterscan.applock.v1');
+  });
+  await id('file-input').waitFor({ state: 'attached' });
+  assert.equal(await id('action-card').count(), 0);
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('action-card-current')), null);
+
+  // A queued delivery waits for the manual form, even across a double submit.
+  await id('tab-history').click();
+  await id('add-manual-btn').click();
+  await id('manual-title').fill('One manual card');
+  await page.evaluate(() => {
+    window.files.push({ token: 'manual', url: 'file:///Documents/Inbox/manual.pdf' });
+    window.callbacks.appUrlOpen({});
+  });
+  await queue.waitFor();
+  assert.equal(await next.isDisabled(), true);
+  assert.equal(await id('manual-title').inputValue(), 'One manual card');
+  await id('manual-form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+  await id('action-card').waitFor();
+  await id('tab-history').click();
+  await id('history-item').first().waitFor();
+  assert.equal(await id('history-item').count(), 1);
+  await id('tab-scan').click();
+
+  // Inject a different letter through the same file input as the simulator harness.
+  async function capturePage(saveAtCapture = false) {
+    await id('add-page-input').evaluate(async (input, save) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 600;
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([await new Promise(ok => canvas.toBlob(ok))], 'letter.png', { type: 'image/png' }));
+      input.files = transfer.files;
+      if (save) document.querySelector('[data-testid="save-btn"]').click();
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, saveAtCapture);
+    await id('photo-use').or(id('page-new-scan')).waitFor();
+    if (await id('photo-use').isVisible()) await id('photo-use').click();
+  }
+  async function differentLetter() {
+    await capturePage();
+    await id('page-new-scan').click();
+  }
+  await differentLetter();
+  await id('save-limit-close').click();
+  await id('action-card').waitFor();
+  assert.match(await id('ocr-text').textContent(), /TEST-0921/);
+  await differentLetter();
+  await id('save-replace').click();
+  await id('action-card').waitFor();
+  assert.match(await id('ocr-text').textContent(), /OTHER-8822/);
+  await id('tab-history').click();
+  await page.locator('.hist-open').first().click();
+  assert.match(await id('ocr-text').textContent(), /TEST-0921/);
+  // A save finishing during OCR advances the revision without losing the captured photo.
+  await page.evaluate(result => {
+    window.check = Promise.resolve(result);
+    window.callbacks.transactionUpdated(result.purchases[0]);
+  }, owned);
+  await page.waitForFunction(() => !document.querySelector('[data-testid="add-page-btn"]').dataset.pro);
+  await id('new-btn').click();
+  await id('file-input').setInputFiles({ name: 'invoice.pdf', mimeType: 'application/pdf', buffer: digitalPdf(1) });
+  await id('action-card').waitFor();
+  await capturePage(true);
+  await id('page-add-anyway').click();
+  await id('page-count').waitFor();
+  assert.equal(await page.locator('.page-thumb').count(), 2);
+  assert.equal(await id('save-btn').isEnabled(), true);
+  await id('save-btn').click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="save-btn"]').disabled);
+  await id('tab-history').click();
+  await page.locator('.hist-open').first().click();
+  await id('page-count').waitFor();
+  assert.equal(await page.locator('.page-thumb').count(), 2);
+  // With space to save, New scan preserves the original automatically.
+  await id('new-btn').click();
+  await id('file-input').setInputFiles({ name: 'original.pdf', mimeType: 'application/pdf', buffer: digitalPdf(1) });
+  await id('action-card').waitFor();
+  await differentLetter();
+  await id('action-card').waitFor();
+  assert.match(await id('ocr-text').textContent(), /OTHER-8822/);
+  await id('tab-history').click();
+  await id('history-item').first().waitFor();
+  assert.equal(await id('history-item').count(), 3);
+  await page.locator('.hist-open').first().click();
+  assert.match(await id('ocr-text').textContent(), /TEST-0921/);
+  assert.equal(await page.locator('.page-thumb').count(), 1);
   assert.deepEqual(errors, []);
   console.log('Release app, worker, import queue, StoreKit, lock and IndexedDB checks passed');
 } finally {

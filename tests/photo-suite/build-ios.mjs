@@ -2,6 +2,7 @@
 import { build } from 'vite';
 
 await build({
+  configLoader: 'runner',
   plugins: [{
     name: 'photo-suite-ios',
     transformIndexHtml: {

@@ -1,13 +1,24 @@
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 
 // Editors can overlap. Recheck after the React commit so App can first start saving
 // the latest card to session storage, even when the last editor just closed.
 let blockers = 0;
+const listeners = new Set<() => void>();
+export const isUpdateBlocked = () => blockers > 0;
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+export const useUpdateBlocked = () => useSyncExternalStore(subscribe, isUpdateBlocked, isUpdateBlocked);
+
 function blockReload() {
-  blockers++;
+  if (++blockers === 1) listeners.forEach(notify => notify());
   return () => {
     blockers--;
-    if (!blockers) queueMicrotask(idleNow);
+    if (!blockers) {
+      listeners.forEach(notify => notify());
+      queueMicrotask(idleNow);
+    }
   };
 }
 

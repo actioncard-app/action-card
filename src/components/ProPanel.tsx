@@ -7,7 +7,7 @@ import type { Settings } from '../lib/settings';
 import { buyPro, PLANS, type Plan, type ProProduct, MANAGE_SUBS_URL, TERMS_URL, PRO_ENABLED, proProduct, proPurchasable, restorePro, REMINDER_PRESETS, THEMES, type Theme } from '../lib/pro';
 import { IconStar, IconCheck } from './Icons';
 
-export interface ProState { owned: boolean; syncPro: () => void; reminderDays: readonly number[] }
+export interface ProState { activePlan?: Plan | null; owned: boolean; syncPro: () => void; reminderDays: readonly number[] }
 export const ProCtx = createContext<ProState>({ owned: false, syncPro: () => {}, reminderDays: REMINDER_PRESETS[0] });
 export const usePro = () => useContext(ProCtx);
 
@@ -23,8 +23,9 @@ export function Paywall({ onClose, notice }: { onClose: () => void; notice?: 'sc
 function PaywallDialog({ onClose, notice }: { onClose: () => void; notice?: 'scans' }) {
   const t = useT();
   const ul = useLang();
-  const { owned, syncPro } = usePro();
-  const [plan, setPlan] = useState<Plan>('year');
+  const { owned, activePlan, syncPro } = usePro();
+  const [selection, setPlan] = useState<Plan>('year');
+  const plan = owned && activePlan ? activePlan : selection;
   const [info, setInfo] = useState<Record<Plan, ProProduct>>({ year: { price: null, trial: false }, month: { price: null, trial: false } });
   const { price, trial } = info[plan];
   const yr = plan === 'year';

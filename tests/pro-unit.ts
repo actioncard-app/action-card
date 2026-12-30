@@ -1,10 +1,16 @@
 // Unit tests: LetterScan Pro subscription entitlement and the paywall disclosure strings (guideline 3.1.2).
-import { isProEntitled, PRO_PRODUCT_ID, PRO_YEARLY_ID, PLANS, PLAN_PRODUCT, TERMS_URL, MANAGE_SUBS_URL } from '../src/lib/pro';
+import { activeEntitlement, isProEntitled, PRO_PRODUCT_ID, PRO_YEARLY_ID, PLANS, PLAN_PRODUCT, TERMS_URL, MANAGE_SUBS_URL } from '../src/lib/pro';
 import { S2, V2_ORDER } from '../src/lib/i18n-v2';
 let n = 0, fail = 0;
 const ok = (name: string, c: boolean) => { n++; if (!c) { fail++; console.log('FAIL  ' + name); } else console.log('PASS  ' + name); };
 const now = Date.parse('2026-10-30T12:00:00Z');
 const later = '2026-11-30T12:00:00Z', earlier = '2026-10-29T12:00:00Z';
+ok('latest active StoreKit renewal determines the plan', activeEntitlement([
+  { productIdentifier: PRO_YEARLY_ID, expirationDate: '2026-11-01' },
+  { productIdentifier: PRO_PRODUCT_ID, expirationDate: later },
+], now).plan === 'month');
+ok('restored yearly plan', activeEntitlement([{ productIdentifier: PRO_YEARLY_ID, expirationDate: later }], now).plan === 'year');
+ok('expired plan cleared', activeEntitlement([{ productIdentifier: PRO_PRODUCT_ID, expirationDate: earlier }], now).plan === null);
 ok('product id is the monthly subscription', PRO_PRODUCT_ID === 'com.benjiferguson.letterscan.pro.monthly');
 ok('active, unexpired, not revoked -> Pro', isProEntitled([{ productIdentifier: PRO_PRODUCT_ID, expirationDate: later, isActive: true }], now));
 ok('expired -> no Pro', !isProEntitled([{ productIdentifier: PRO_PRODUCT_ID, expirationDate: earlier, isActive: true }], now));

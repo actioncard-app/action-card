@@ -39,6 +39,7 @@ const mock = (): Mock | null => {
 export const proPurchasable = () => PRO_ENABLED && (isNative() || !!mock());
 
 // The legacy "owned" marker has no expiry and is valid only for the web test mock.
+let livePlan: Plan | null | undefined;
 let liveExpiry: number | undefined;
 let revision = 0;
 let applied = 0;
@@ -54,12 +55,26 @@ export function proExpiry(): number {
 }
 export const proOwnedCached = () => proExpiry() > Date.now();
 
-function setExpiry(expiry: number, request = ++revision) {
+export function activeProPlan(): Plan | null {
+  if (!proOwnedCached()) return null;
+  if (livePlan !== undefined) return livePlan;
+  try {
+    const cached = localStorage.getItem(CACHE + '.plan');
+    return cached === 'month' || cached === 'year' ? cached : null;
+  } catch { return null; }
+}
+
+function setExpiry(expiry: number, plan: Plan | null = null, request = ++revision) {
   // Ignore late results only when a newer purchase or successful query has already won.
   if (request < applied) return proOwnedCached();
   applied = request;
   liveExpiry = expiry;
-  try { localStorage.setItem(CACHE, expiry === Infinity ? 'owned' : String(expiry)); } catch { /* memory only */ }
+  livePlan = plan;
+  try {
+    localStorage.setItem(CACHE, expiry === Infinity ? 'owned' : String(expiry));
+    if (plan) localStorage.setItem(CACHE + '.plan', plan);
+    else localStorage.removeItem(CACHE + '.plan');
+  } catch { /* memory only */ }
   return proOwnedCached();
 }
 
@@ -70,7 +85,8 @@ async function plugin() {
 
 export interface EntitlementLike { productIdentifier?: string; revocationDate?: string | null; expirationDate?: string | null; gracePeriodExpirationDate?: string | null; isActive?: boolean | null; subscriptionState?: string }
 /** Effective end of a verified Pro entitlement, including StoreKit billing grace. */
-export function entitlementExpiry(purchases: readonly EntitlementLike[], now = Date.now()): number {
+export function activeEntitlement(purchases: readonly EntitlementLike[], now = Date.now()) {
+  let plan: Plan | null = null;
   let expiry = 0;
   for (const p of purchases) {
     if (!PRO_IDS.includes(p.productIdentifier ?? '') || p.revocationDate
@@ -80,9 +96,16 @@ export function entitlementExpiry(purchases: readonly EntitlementLike[], now = D
     if (p.subscriptionState === 'inGracePeriod') {
       end = p.gracePeriodExpirationDate != null ? Date.parse(p.gracePeriodExpirationDate) : end + 16 * 86_400_000;
     } else if (p.isActive === false) continue;
-    if (end > now) expiry = Math.max(expiry, end);
+    if (end > now && end > expiry) {
+      expiry = end;
+      plan = p.productIdentifier === PRO_PRODUCT_ID ? 'month' : 'year';
+    }
   }
-  return expiry;
+  return { expiry, plan };
+}
+
+export function entitlementExpiry(purchases: readonly EntitlementLike[], now = Date.now()) {
+  return activeEntitlement(purchases, now).expiry;
 }
 
 export const isProEntitled = (purchases: readonly EntitlementLike[], now = Date.now()) =>
@@ -92,7 +115,8 @@ async function queryEntitlements() {
   const started = ++revision;
   const { NP, SUBS } = await plugin();
   const { purchases } = await NP.getPurchases({ productType: SUBS, onlyCurrentEntitlements: true });
-  return setExpiry(entitlementExpiry(purchases), started);
+  const { expiry, plan } = activeEntitlement(purchases);
+  return setExpiry(expiry, plan, started);
 }
 
 export async function listenForProChanges(sync: () => void) {
@@ -132,7 +156,7 @@ export const offersFreeTrial = (p: IntroLike | null | undefined): boolean =>
 export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
   if (!PRO_ENABLED) return 'unavailable';
   const mk = mock();
-  if (mk) { const r = mk.result ?? 'purchased'; if (r === 'purchased') setExpiry(Infinity); return r; }
+  if (mk) { const r = mk.result ?? 'purchased'; if (r === 'purchased') setExpiry(Infinity, plan); return r; }
   if (!isNative()) return 'unavailable';
   try {
     const { NP, SUBS } = await plugin();
@@ -141,8 +165,8 @@ export async function buyPro(plan: Plan = 'month'): Promise<BuyResult> {
     const tx = await NP.purchaseProduct({ productIdentifier: PLAN_PRODUCT[plan], productType: SUBS, quantity: 1 });
     if (tx?.transactionId) {
       // the new transaction itself, or StoreKit's refreshed entitlements, must show an active subscription
-      const expiry = entitlementExpiry([tx]);
-      const ok = expiry ? setExpiry(expiry) : await queryEntitlements();
+      const active = activeEntitlement([tx]);
+      const ok = active.expiry ? setExpiry(active.expiry, active.plan) : await queryEntitlements();
       return ok ? 'purchased' : 'unavailable';
     }
     return 'cancelled';
@@ -160,7 +184,7 @@ export function purchaseFailure(error: unknown): BuyResult {
 export async function restorePro(): Promise<boolean | 'unavailable'> {
   if (!PRO_ENABLED) return 'unavailable';
   const mk = mock();
-  if (mk) return setExpiry(mk.restore ? Infinity : 0);
+  if (mk) return setExpiry(mk.restore ? Infinity : 0, mk.restore ? activeProPlan() : null);
   if (!isNative()) return 'unavailable';
   try {
     const { NP } = await plugin();

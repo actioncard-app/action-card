@@ -11,7 +11,7 @@ import { cardToPdf, cardsToPdf, needsUnicode } from '../src/lib/pdf';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { Capacitor } from '@capacitor/core';
-import { pinChanged, EMPTY_APPLOCK, enableAppLock, loadAppLock, resetForgottenPin } from '../src/lib/applock';
+import { resetMarker, pinChanged, EMPTY_APPLOCK, enableAppLock, loadAppLock, resetForgottenPin } from '../src/lib/applock';
 import { linesToText } from '../src/lib/vision';
 import { cleanOcr } from '../src/lib/extract/normalize';
 import { LANG_SAMPLES } from '../src/lib/lang-samples';
@@ -63,9 +63,11 @@ await assert.rejects(resetForgottenPin(async () => { throw new Error('transactio
 assert.equal(loadAppLock().enabled, true);
 assert.equal(loadAppLock().hash, lock.hash);
 assert.equal(reloads, 0);
+assert.equal(resetMarker(), null);
 await resetForgottenPin(async () => {});
 assert.equal(loadAppLock().enabled, false);
 assert.equal(reloads, 1);
+assert.ok(resetMarker());
 
 // Install the mock bridge before speech.ts registers the plugin.
 type Listener = (event: Record<string, unknown>) => void;
@@ -218,6 +220,8 @@ for (const raw of ['CHF 1’23.45', "1'23.45 CHF", '€1,23,45.67', '1,23,45.67 
 }
 assert.equal(CORE.core_pdf_pages.length, 18);
 for (const [i, lang] of UI_LANGS.entries()) {
+  assert.match(CORE.core_pdf_first[i], /10/, lang);
+  assert.match(CORE.core_pdf_pages[i], /10/, lang);
   assert.match(CORE.core_pdf_pages[i], /\{m\}/, lang);
   assert.equal(makeT(lang)('core_pdf_pages', { m: 7 }), CORE.core_pdf_pages[i].replace('{m}', '7'), lang);
 }
@@ -227,6 +231,38 @@ const savedPdf = parseBackup(JSON.stringify({ kind: BACKUP_KIND, version: BACKUP
   cards: [{ id: pdfCard.id, createdAt: pdfCard.createdAt, card: pdfCard, thumbnail: '' }] })).cards[0].card;
 assert.match(renderCard(savedPdf), /data-testid="pdf-pages-note">Only page 1 of 7 was read/);
 assert.doesNotMatch(renderCard(scan('Energy bill')), /pdf-pages-note/);
+
+const { calendarTiming, appointmentTime } = await import('../src/lib/appointment');
+const { buildIcs: appointmentIcs } = await import('../src/lib/share');
+const restoreVisit = (time: unknown) => parseBackup(JSON.stringify({ kind: BACKUP_KIND, version: BACKUP_VERSION,
+  cards: [{ id: pdfCard.id, createdAt: pdfCard.createdAt, card: { ...pdfCard,
+    deadline: { ...pdfCard.deadline, value: '2027-12-31', kind: 'appointment', appointmentTime: time } } }] })).cards[0].card;
+for (const invalid of [{}, ['08:30'], 900, null, '8:30', '24:00', '12:60', '12:00:00']) {
+  const visit = restoreVisit(invalid);
+  assert.equal(visit.deadline.appointmentTime, undefined);
+  assert.doesNotThrow(() => renderCard(visit));
+}
+const visit = restoreVisit('23:35');
+assert.match(appointmentIcs(visit, 'Visit')!, /DTSTART:20271231T233500\r\nDTEND:20280101T003500/);
+const startDate = +new Date(2027, 11, 31, 23, 35);
+assert.deepEqual(calendarTiming(visit.deadline.value!, appointmentTime(visit.deadline)),
+  { startDate, endDate: startDate + 3600000, isAllDay: false });
+visit.deadline.kind = 'expiry';
+assert.match(appointmentIcs(visit, 'Visit')!, /DTSTART;VALUE=DATE:20271231/);
+assert.equal(calendarTiming(visit.deadline.value!, appointmentTime(visit.deadline)).isAllDay, true);
+
+const { duringWrite, isUpdateBlocked } = await import('../src/lib/update');
+await duringWrite(async () => {
+  assert.equal(isUpdateBlocked(), true);
+  await duringWrite(async () => {});
+  assert.equal(isUpdateBlocked(), true);
+});
+assert.equal(isUpdateBlocked(), false);
+const savingMarkup = renderToStaticMarkup(createElement(CardView, {
+  current: { card: pdfCard, thumbnail: '', saved: false }, saving: true,
+  onChange() {}, onAddPage() {}, async onSave() {}, async onSteps() {}, onNew() {},
+}));
+for (const control of ['input', 'btn']) assert.match(savingMarkup, new RegExp('<[^>]*disabled[^>]*data-testid="add-page-' + control + '"'));
 
 function checkCredit(line: string, amount: number, currency: string) {
   const bill = scan('Energy bill\n' + line);
@@ -240,6 +276,70 @@ function checkCredit(line: string, amount: number, currency: string) {
     assert.equal(summaryParts(bill, { date: String, money: String, type: 'Bill', lang: 'en' })[1].key, 'sum_refund', line);
   }
 }
+// Accounting signs and card payment instructions have different meanings.
+for (const suffix of ['— pay by 20 January 2027', '- pay by 20 January 2027', 'credit card payments accepted',
+  'credit/debit', 'credit or debit cards', 'Kreditkarte', 'carte de crédit', 'tarjeta de crédito', 'carta di credito', 'cartão de crédito']) {
+  const bill = scan('Electricity bill\nAmount due: $100.00 ' + suffix);
+  assert.equal(bill.amount.value?.amount, 100, suffix);
+  assert.equal(moneyDirection(bill).value, 'pay', suffix);
+}
+for (const end of ['', '\rNext line', '\nNext line', ' | Account', '\tAccount']) checkCredit('Amount due: $100.00 -' + end, 100, 'USD');
+assert.ok(!scan('Carte de crédit: €70.00').amount.credit);
+
+for (const status of ['already applied', 'deducted', 'bereits verrechnet', 'abgezogen', 'déjà déduit', 'ya aplicado', 'già detratto', 'já deduzido']) {
+  const refund = 'Refund: $20.00 ' + status;
+  assert.equal(scan(refund).amount.value, null, status);
+  const bill = scan(refund + '\nAmount due: $80.00');
+  assert.equal(bill.amount.value?.amount, 80, status);
+  assert.equal(moneyDirection(bill).value, 'pay', status);
+}
+assert.equal(scan('Credit applied: $20.00').amount.value, null);
+assert.equal(scan('Refund: $20.00\nTotal to pay: $80.00').amount.value?.amount, 80);
+for (const prior of ['Last bill', 'Previous bill', 'Prior bill', 'Vorherige Rechnung', 'Letzte Rechnung',
+  'Facture précédente', 'Factura anterior', 'Fattura precedente', 'Fatura anterior']) {
+  const bill = scan(prior + ' amount due: $0.00\nAmount due: $75.00');
+  assert.equal(bill.amount.value?.amount, 75, prior);
+  assert.equal(moneyDirection(bill).value, 'pay', prior);
+}
+
+for (const label of ['Early payment discount', 'Rabatt', 'Skonto', 'Remise', 'Descuento', 'Sconto', 'Desconto']) {
+  const bill = scan('Amount due: 120.00 EUR\n' + label + ' (10%): 12.00 EUR if paid by 15 January 2027');
+  assert.equal(bill.amount.value?.amount, 120, label);
+  assert.equal(bill.amount.fullAmount, undefined, label);
+}
+for (const separator of ['\n', '; ']) {
+  const fine = scan('Full amount: £100.00 due by 31 January 2027' + separator + 'Reduced amount: £50.00 if paid by 15 January 2027');
+  assert.equal(fine.amount.value?.amount, 50);
+  assert.equal(fine.deadline.value, '2027-01-15');
+  assert.match(fine.nextAction.text, /£50.00 by 15 January 2027/);
+  assert.deepEqual(summaryParts(fine, { date: String, money: String, type: 'Fine', lang: 'en' })[1],
+    { key: 'sum_discount', vars: { date: '2027-01-15', amount: '50', full: '100' } });
+}
+for (const condition of ['\nif paid by 15 January 2027', ' if paid within 14 days of the date of this letter']) {
+  const fine = scan('Date: 01 January 2027\nFull amount: £100 due by 31 January 2027\nReduced amount: £50' + condition);
+  assert.equal(fine.deadline.value, '2027-01-15', condition);
+}
+const contract = scan('Date: 01 January 2027\nContract ends on 30 June 2027.\nPlease reply within 14 days of the date of this letter.');
+assert.equal(contract.deadline.value, '2027-01-15');
+assert.ok(contract.otherDeadlines?.some(d => d.kind === 'expiry' && d.iso === '2027-06-30'));
+
+for (const [time, expected] of [['3:30 p.m.', '15:30'], ['9:15 a.m.', '09:15'], ['12:15 a. m.', '00:15'], ['12:30 p. m.', '12:30']]) {
+  assert.equal(scan('Appointment: 15 January 2027 at ' + time).deadline.appointmentTime, expected);
+}
+for (const subject of ['Electricity bill\nYour direct debit', 'Payment', 'Charge', 'Billing', 'Withdrawal', 'Transfer']) {
+  const bill = scan(subject + ' is scheduled for 15 January 2027 at 08:00.\nAmount due: £45.00');
+  assert.notEqual(bill.deadline.kind, 'appointment', subject);
+  assert.doesNotMatch(bill.nextAction.text, /attend/i);
+}
+assert.equal(scan('Electricity bill\nMeter inspection appointment scheduled for 15 January 2027 at 08:00').deadline.kind, 'appointment');
+
+const tickedBill = { ...scan('Electricity bill'), stepsDone: [0, 1] };
+const withRefund = addPage(tickedBill, { text: 'Refund: £50.00', confidence: 100 }, 'en');
+assert.equal(withRefund.docType.value, tickedBill.docType.value);
+assert.notDeepEqual(stepsFor(withRefund), stepsFor(tickedBill));
+assert.deepEqual(withRefund.stepsDone, []);
+assert.deepEqual(addPage(tickedBill, { text: 'Page 2\nMeter readings', confidence: 100 }, 'en').stepsDone, [0, 1]);
+
 for (const extra of ['', '\nCredit due to you']) {
   for (const line of ['Amount due: €50.00 CR', 'Balance due: (€50.00)', 'Total: (50.00 EUR)', 'Amount due: €50.00−', 'Amount due: 50.00 EUR-', 'Credit balance: €50', 'Amount due: €50 credit']) {
     checkCredit(line + extra, 50, 'EUR');

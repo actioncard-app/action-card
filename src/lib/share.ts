@@ -1,3 +1,4 @@
+import { appointmentTime } from './appointment';
 import { directionKey, moneyDirection } from './trust';
 import { datedTime } from './templates';
 import { statedAmount } from './extract';
@@ -20,17 +21,21 @@ export function fold(line: string): string {
   return out.join('\r\n');
 }
 
-/** All-day event on the deadline with a display alarm 3 days before (09:00 that day is up to the calendar app). */
+/** Floating local appointment times or an all-day deadline, with a three-day alarm. */
 export function buildIcs(card: ActionCard, title: string, now = new Date(), t: TFn = makeT('en')): string | null {
   const iso = card.deadline.value;
   if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const [y, m, d] = iso.split('-').map(Number);
   const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10).replace(/-/g, '');
+  const time = appointmentTime(card.deadline);
+  // UTC arithmetic here just rolls the floating wall clock over midnight, independent of device DST.
+  const end = time && new Date(Date.parse(iso + 'T' + time + 'Z') + 3600_000).toISOString().replace(/[-:]/g, '').slice(0, 15);
   const desc = [card.nextAction.text, card.reference.value ? t('sh_ref', { v: card.reference.value }) : '', t('ics_check')].filter(Boolean).join('\n');
   const lines = [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//LetterScan//EN', 'CALSCALE:GREGORIAN', 'BEGIN:VEVENT',
     `UID:${card.id}@letterscan`, `DTSTAMP:${now.toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
-    `DTSTART;VALUE=DATE:${iso.replace(/-/g, '')}`, `DTEND;VALUE=DATE:${next}`,
+    time ? `DTSTART:${iso.replace(/-/g, '')}T${time.replace(':', '')}00` : `DTSTART;VALUE=DATE:${iso.replace(/-/g, '')}`,
+    time ? `DTEND:${end}` : `DTEND;VALUE=DATE:${next}`,
     `SUMMARY:${icsEscape(t('ics_title', { title }))}`, `DESCRIPTION:${icsEscape(desc)}`,
     'BEGIN:VALARM', 'TRIGGER:-P3D', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(t('ics_alarm', { title }))}`, 'END:VALARM',
     'END:VEVENT', 'END:VCALENDAR',

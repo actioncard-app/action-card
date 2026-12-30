@@ -1,3 +1,4 @@
+import { appointmentTime, calendarTiming } from './appointment';
 import type { Directory } from '@capacitor/filesystem';
 // Native (iOS app via Capacitor) features. The web/PWA build is unchanged: every function checks isNative() first
 // and the plugin code is only imported (dynamic import) inside the native app. Everything stays on the device.
@@ -7,7 +8,7 @@ import type { ActionCard } from './types';
 
 export const isNative = (): boolean => Capacitor.isNativePlatform();
 
-interface ReminderInfo { owner: string; localDate?: string; hour?: number; offset?: number }
+interface ReminderInfo { owner: string; localDate?: string; hour?: number; minute?: number; offset?: number }
 
 /** Minimal LocalNotifications adapter so reminder scheduling & cancellation can also be verified in unit tests. */
 export interface NotifDriver {
@@ -127,15 +128,15 @@ function writeDeferred(items: Request[]) {
 
 // Calendar stages follow local wall time. Short same-day fallback timers remain relative.
 function reminderInfo(owner: string, at: Date): ReminderInfo {
-  return at.getHours() === 9 && !at.getMinutes() && !at.getSeconds() && !at.getMilliseconds()
-    ? { owner, localDate: localDateIso(at), hour: 9, offset: at.getTimezoneOffset() } : { owner };
+  return !at.getSeconds() && !at.getMilliseconds()
+    ? { owner, localDate: localDateIso(at), hour: at.getHours(), minute: at.getMinutes(), offset: at.getTimezoneOffset() } : { owner };
 }
 
 function localizeReminder(request: Request): boolean {
   const { extra, schedule } = request;
   if (!extra?.localDate || extra.hour === undefined) return false;
   const [year, month, day] = extra.localDate.split('-').map(Number);
-  const local = new Date(year, month - 1, day, extra.hour);
+  const local = new Date(year, month - 1, day, extra.hour, extra.minute ?? 0);
   if (local.getTimezoneOffset() === extra.offset || !Number.isFinite(+local)) return false;
   extra.offset = local.getTimezoneOffset();
   schedule.at = local;
@@ -236,10 +237,10 @@ export async function cancelCardReminders(id: string) {
   await Promise.all([cancelDeadlineReminders(id), cancelFollowUpReminder(id)]);
 }
 
-function stages(iso: string, days: readonly number[], ids: number[], title: string, body: (n: number) => string, now: number) {
+function stages(iso: string, days: readonly number[], ids: number[], title: string, body: (n: number) => string, now: number, sameDay?: Date) {
   const [y, m, d] = iso.split('-').map(Number);
   return [...new Set(days)].slice(0, ids.length).map((n, i) => ({
-    id: ids[i], title, body: body(n), schedule: { at: new Date(y, m - 1, d - n, 9), allowWhileIdle: true },
+    id: ids[i], title, body: body(n), schedule: { at: n === 0 && sameDay ? sameDay : new Date(y, m - 1, d - n, 9), allowWhileIdle: true },
   })).filter(r => +r.schedule.at > now);
 }
 
@@ -263,21 +264,17 @@ export async function scheduleDeadlineReminders(card: ActionCard, title: string,
 export type DeadlineReminderStatus = 'set' | 'deferred' | 'denied' | 'past' | 'unavailable' | 'failed';
 export interface DeadlineReminderResult { status: DeadlineReminderStatus; count: number; at: number[] }
 
-/** When every chosen "days before" slot (and 9:00 on the deadline day) has already passed but the deadline day is
- *  today or later, still set one sensible reminder: 9:00 on the day before, 9:00 on the deadline day, or, on the
- *  deadline day itself, about 2 hours from now (15 minutes from now if the day is nearly over). */
-function fallbackDeadlineStage(iso: string, id: number, title: string, body: string, bodyToday: string, now: number): Request[] {
+/** Try the previous morning, the normal same-day slot, then a short lead before the cutoff. */
+function fallbackDeadlineStage(iso: string, id: number, title: string, body: string, bodyToday: string, now: number, cutoff: number, sameDay: number): Request[] {
   const [y, m, d] = iso.split('-').map(Number);
-  const endOfDay = new Date(y, m - 1, d, 23, 59, 59).getTime();
-  if (endOfDay <= now) return [];
+  if (cutoff <= now) return [];
   const mk = (at: number, today: boolean): Request[] => [{ id, title, body: today ? bodyToday : body, schedule: { at: new Date(at), allowWhileIdle: true } }];
   const dayBefore = new Date(y, m - 1, d - 1, 9).getTime();
   if (dayBefore > now) return mk(dayBefore, false);
-  const morning = new Date(y, m - 1, d, 9).getTime();
-  if (morning > now) return mk(morning, true);
+  if (sameDay > now && sameDay < cutoff) return mk(sameDay, true);
   const twoHours = now + 2 * 3600_000;
-  const at = twoHours < endOfDay - 60_000 ? twoHours : Math.min(now + 15 * 60_000, endOfDay - 30_000);
-  return at > now ? mk(at, true) : [];
+  const at = twoHours < cutoff - 60_000 ? twoHours : Math.min(now + 15 * 60_000, cutoff - 30_000);
+  return at > now ? mk(at, localDateIso(new Date(at)) === iso) : [];
 }
 
 /** Same as scheduleDeadlineReminders, but says why nothing was set (denied / past / unavailable / failed). */
@@ -285,10 +282,15 @@ export async function scheduleDeadlineReminderResult(card: ActionCard, title: st
   const iso = card.deadline.value;
   if (!iso || card.status === 'paid' || card.status === 'resolved') return { status: 'unavailable', count: 0, at: [] };
   const ids = notifIdsForKey(card.id);
-  let list: Request[] = stages(iso, daysBefore.length ? daysBefore : [3, 0], ids, title, n => n ? body : bodyToday, now);
-  if (!list.length) list = fallbackDeadlineStage(iso, ids[0], title, body, bodyToday, now);
-  const [y, m, d] = iso.split('-').map(Number);
-  const past = !list.length && new Date(y, m - 1, d, 23, 59, 59).getTime() <= now;
+  const time = appointmentTime(card.deadline);
+  const cutoff = new Date(iso + 'T' + (time ?? '23:59:59')).getTime();
+  const seven = new Date(iso + 'T07:00').getTime();
+  const sameDay = time
+    ? new Date(Math.max(cutoff - 2 * 3600_000, cutoff > seven ? seven : new Date(iso + 'T00:00').getTime()))
+    : new Date(iso + 'T09:00');
+  let list: Request[] = stages(iso, daysBefore.length ? daysBefore : [3, 0], ids, title, n => n ? body : bodyToday, now, sameDay).filter(r => +r.schedule.at < cutoff);
+  if (!list.length) list = fallbackDeadlineStage(iso, ids[0], title, body, bodyToday, now, cutoff, +sameDay);
+  const past = !list.length && cutoff <= now;
   try {
     const r = await reconcile('deadline:' + card.id, deadlineIds(card.id), list, now);
     if (r.count) return { status: 'set', count: r.count, at: r.at };
@@ -426,14 +428,11 @@ export async function copyText(text: string): Promise<boolean> {
   } catch { return false; }
 }
 
-/** iOS: open the system "New Event" sheet (EventKitUI) prefilled with the deadline as an all-day event with two alerts.
- *  The user confirms in the system sheet, so no full calendar access is needed. Returns false if cancelled/unavailable. */
-export async function addToCalendarNative(title: string, iso: string, notes: string): Promise<'added' | 'cancelled' | 'failed'> {
+/** Prefill the iOS event sheet with a timed appointment or an all-day deadline. */
+export async function addToCalendarNative(title: string, iso: string, notes: string, time?: string | null): Promise<'added' | 'cancelled' | 'failed'> {
   try {
     const { CapacitorCalendar } = await import('@ebarooni/capacitor-calendar');
-    const [y, m, d] = iso.split('-').map(Number);
-    const start = new Date(y, m - 1, d, 9, 0, 0).getTime();
-    const res = await CapacitorCalendar.createEventWithPrompt({ title, startDate: start, endDate: start + 3600_000, isAllDay: true, description: notes, alerts: [-3 * 1440, 0] });
+    const res = await CapacitorCalendar.createEventWithPrompt({ title, ...calendarTiming(iso, time), description: notes, alerts: [-3 * 1440, 0] });
     return res?.id ? 'added' : 'cancelled';
   } catch { return 'failed'; }
 }

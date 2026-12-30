@@ -9,6 +9,7 @@ import { findReference } from './extract/reference';
 import { findIban } from './extract/iban';
 import { cleanOcr, fold } from './extract/normalize';
 import { guessLanguage, ruleLang, withReadLanguage } from './readlang';
+import { stepsFor } from './steps';
 import type { PayQr } from './payqr';
 
 export async function readPageQr(image: ImageBitmap | HTMLImageElement, limited: boolean): Promise<PayQr | null> {
@@ -103,9 +104,13 @@ export function keepEdits(prev: ActionCard, next: ActionCard, warning?: PageWarn
   if (prev.iban?.edited) out.iban = prev.iban;
   if (prev.nextAction.edited) out.nextAction = prev.nextAction;
   if (prev.reply.edited) out.reply = prev.reply;
-  // ticks stay when the steps stay the same (same document type)
-  if (prev.stepsDone?.length && (prev.docType.value === out.docType.value)) out.stepsDone = prev.stepsDone;
-  return regenerateActions(out);
+  const regenerated = regenerateActions(out);
+  if (prev.stepsDone?.length) {
+    const oldSteps = stepsFor(prev);
+    const completed = new Set(prev.stepsDone.map(i => oldSteps[i]));
+    regenerated.stepsDone = stepsFor(regenerated).flatMap((step, i) => completed.has(step) ? [i] : []);
+  }
+  return regenerated;
 }
 
 /** New card from all pages (rules), keeping the user's edits from the previous version of the card. */

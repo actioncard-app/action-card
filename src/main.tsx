@@ -1,5 +1,5 @@
 import './lib/promise-with-resolvers';
-import { StrictMode } from 'react';
+import { Component, StrictMode, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import { onNeedReload } from './lib/update';
@@ -19,8 +19,22 @@ if (import.meta.env.VITE_SHOTS === '1') {
   import('./lib/shots').then((m) => m.runShot()).catch((e) => console.error(e));
 }
 
+class ErrorBoundary extends Component<{ children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <main className="content" role="alert">
+      <h1>LetterScan</h1>
+      <p>Something went wrong. Reload LetterScan to try again.</p>
+      <button className="btn primary" onClick={() => location.reload()}>Reload</button>
+    </main>;
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary><App /></ErrorBoundary>
   </StrictMode>,
 );

@@ -1,5 +1,6 @@
 // Keeps the card on screen across a reload (app update, iOS tab discard) for this browser tab only (sessionStorage).
 // Cleared when the card closes. Photos are stored as data URLs when they fit; otherwise only the thumbnail is kept.
+import { resetMarker } from './applock';
 import type { ActionCard } from './types';
 
 const KEY = 'action-card-current';
@@ -27,7 +28,7 @@ export async function rememberCurrent(c: SessionCard | null): Promise<boolean> {
   const ticket = ++revision;
   try {
     if (!c) { sessionStorage.removeItem(KEY); return true; }
-    const base = { revision: c.revision, card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
+    const base = { reset: resetMarker(), revision: c.revision, card: c.card, thumbnail: c.thumbnail, saved: c.saved, existing: c.existing };
     let photo: string | undefined, morePhotos: string[] | undefined;
     try {
       photo = c.photo ? await toDataUrl(c.photo) : undefined;
@@ -52,7 +53,10 @@ export function restoreCurrent(): SessionCard | null {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
     const v = JSON.parse(raw);
-    if (!v?.card?.id) return null;
+    if (!v?.card?.id || (v.reset ?? null) !== resetMarker()) {
+      sessionStorage.removeItem(KEY);
+      return null;
+    }
     const more = Array.isArray(v.morePhotos) ? v.morePhotos.map(fromDataUrl).filter(Boolean) as Blob[] : undefined;
     return { revision: v.revision, card: v.card, thumbnail: v.thumbnail, photo: fromDataUrl(v.photo), morePhotos: more?.length ? more : undefined, saved: !!v.saved, existing: !!v.existing };
   } catch { return null; }

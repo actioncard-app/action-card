@@ -1,3 +1,4 @@
+import { validTime } from './appointment';
 // Backup / restore of all saved cards + settings as ONE versioned JSON file the user keeps (Files / iCloud Drive / Downloads).
 // Export is a Pro extra; restore is always free (someone who reinstalls must get their data back). No server involved.
 // The xAI API key is never written into a backup file (it is a secret; the user can paste it again).
@@ -99,6 +100,11 @@ export function parseBackup(text: string): BackupFile {
   if (!isObj(j) || j.kind !== BACKUP_KIND) throw new BackupParseError('err_backup_kind');
   if (j.version !== BACKUP_VERSION) throw new BackupParseError('err_backup_version');
   if (!Array.isArray(j.cards) || !j.cards.every(okCard) || !list(j.renewals, validRenewal)) throw new BackupParseError('err_backup_cards');
+  for (const { card } of j.cards) {
+    for (const date of [card.deadline, ...card.datesSeen, ...(card.otherDeadlines ?? [])]) {
+      if (!validTime(date.appointmentTime)) delete date.appointmentTime;
+    }
+  }
   return { ...(j as unknown as BackupFile), renewals: (j.renewals ?? []) as RenewalItem[], settings: isObj(j.settings) ? (j.settings as Partial<Settings>) : {} };
 }
 
