@@ -1,3 +1,4 @@
+import { cardChoices } from '../lib/cardChoices';
 import { appointmentTime } from '../lib/appointment';
 import { useUpdateBlocker } from '../lib/update';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -183,6 +184,7 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
     setTimeout(() => setCopied(null), 1500);
   };
   const dir = moneyDirection(card);
+  const { amounts, dates, amount } = cardChoices(card, t);
   const checks = needsChecking(card, dir);
   const stated = statedAmount(card.amount);
   const money = stated ? formatMoney(stated.amount, stated.currency, L) : '';
@@ -325,11 +327,11 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
               ))}
             </ul>
           </details>
-        )}{card.datesSeen.length > 0 && (
+        )}{dates.length > 0 && (
           <details className="seen">
-            <summary>{t('all_dates', { n: card.datesSeen.length })}</summary>
+            <summary>{t('all_dates', { n: dates.length })}</summary>
             <ul>
-              {card.datesSeen.map((d, i) => (
+              {dates.map((d, i) => (
                 <li key={i}>
                   <button className="btn tiny ghost" onClick={() => edit({ deadline: selectDeadline({ ...d, kind: d.kind ?? 'deadline' }), received: undefined })}>{t('use')}</button>
                   <strong>{datedTime(formatDate(d.iso, L), d)}</strong> <span className="muted">“{d.snippet}”</span>
@@ -343,18 +345,18 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
       <ReceivedBox card={card} onChange={onChange} />
 
       <FieldRow<Money>
-        name="amount" label={t('money')} icon={<IconCoins size={16} />} hero field={card.amount} page={pg(card.amount.snippet)}
+        name="amount" label={t('money')} icon={<IconCoins size={16} />} hero field={amount} page={pg(card.amount.snippet)}
         copyValue={stated?.amount.toFixed(2) ?? null}
         dataValue={card.amount.value ? `${card.amount.value.amount} ${card.amount.value.currency}` : ''}
         display={card.amount.value ? formatAmount(card.amount.value, L) : null}
         onEdit={(v) => edit({ amount: { ...card.amount, fullAmount: undefined, value: v, note: undefined, edited: true } })}
         renderEditor={(done, cancel) => <MoneyEditor initial={card.amount.value} done={done} cancel={cancel} />}
         meaning={<Meaning card={card} snippet={card.amount.snippet} testid="amount" sentence={money ? t(dir.nothingDue ? 'sum_zero' : MEAN_KEY[dir.value], { amount: money }) : null} />}
-        extra={<>{card.amount.value && <DirectionLine dir={dir} amountSnippet={card.amount.snippet} />}{(card.amountsSeen?.length ?? 0) > 1 && (
+        extra={<>{card.amount.value && <DirectionLine dir={dir} amountSnippet={card.amount.snippet} />}{amounts.length > 1 && (
           <details className="seen">
-            <summary>{t('all_amounts', { n: card.amountsSeen!.length })}</summary>
+            <summary>{t('all_amounts', { n: amounts.length })}</summary>
             <ul>
-              {card.amountsSeen!.map((a, i) => (
+              {amounts.map((a, i) => (
                 <li key={i}>
                   <button className="btn tiny ghost" onClick={() => edit({ amount: { confidence: null, value: { amount: a.amount, currency: a.currency }, snippet: a.snippet, edited: true } })}>{t('use')}</button>
                   <strong>{formatMoney(a.amount, a.currency, L)}</strong> <span className="muted">“{a.snippet}”</span>

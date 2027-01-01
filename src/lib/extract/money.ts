@@ -1,3 +1,4 @@
+import { amountCountNote, distinctAmounts } from '../cardChoices';
 import type { ActionCard, Confidence, DocType } from '../types';
 import { execBounded, fold, foldDoc, phraseRe, nearestCueBefore, snippetFor } from './normalize';
 
@@ -181,7 +182,7 @@ const SAVING = /\b(?:discount|rabatt|skonto|remise|descuento|sconto|desconto|red
 const REDUCED_TOTAL = /\b(?:reduced (?:amount|total|price|fine|to)|discounted (?:amount|total|price)|amount if paid early|erma[ßs]s?igt\w* betrag|montant reduit|amende minoree|importe reducido|(?:multa|importe|total) con (?:un )?descuento|importo ridotto|valor reduzido)\b/;
 const FULL = /\b(?:full (?:amount|fine|price)|regular amount|voller betrag|gesamtbetrag|bussgeld|bußgeld|amende forfaitaire|montant normal|importe (?:completo|integro|total)|importo (?:intero|pieno)|valor (?:integral|total))\b/;
 
-export function findMoney(text: string, docType: DocType, deadline?: string | null): ActionCard['amount'] & { reducedClause?: { start: number; end: number } } {
+export function findMoney(text: string, docType: DocType, deadline?: string | null, amountCount = listAmounts(text).length): ActionCard['amount'] & { reducedClause?: { start: number; end: number } } {
   const cands = scanAmounts(text);
   if (!cands.length) return { value: null, snippet: null, confidence: null };
   const f = foldDoc(text);
@@ -307,7 +308,7 @@ export function findMoney(text: string, docType: DocType, deadline?: string | nu
   if (forceLow || top.c.maybeNoDecimal !== undefined) confidence = 'low';
   if (crossChecked && confidence === 'low') confidence = 'medium'; // two printed amounts agree
   if (top.c.noCurrency) { if (confidence === 'high') confidence = 'medium'; notes.push('No currency is printed next to this amount; check the currency.'); }
-  const note = notes.length ? notes.join(' ') : top.score < 1.5 ? 'Amount found, but no wording nearby says it is what you owe or risk.' : scored.length > 1 ? `${scored.length} amounts found in the document; check this is the right one.` : undefined;
+  const note = notes.length ? notes.join(' ') : top.score < 1.5 ? 'Amount found, but no wording nearby says it is what you owe or risk.' : amountCountNote(amountCount);
   return {
     value: alt !== undefined ? { amount: top.c.amount, currency: top.c.currency, alt } : { amount: top.c.amount, currency: top.c.currency },
     ...((top.c.credit || top.credit) && { credit: true }),
@@ -360,5 +361,5 @@ function totalOverride(text: string, f: string, cands: Cand[], top: Cand, docTyp
 }
 
 export function listAmounts(text: string) {
-  return findAmounts(text).map((c) => ({ amount: c.amount, currency: c.currency, snippet: snippetFor(text, c.start, c.end) }));
+  return distinctAmounts(findAmounts(text)).map((c) => ({ amount: c.amount, currency: c.currency, snippet: snippetFor(text, c.start, c.end) }));
 }

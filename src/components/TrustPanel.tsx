@@ -1,6 +1,6 @@
 import type { ActionCard } from '../lib/types';
 import { useLang, useT, type TFn } from '../lib/i18n';
-import { directionKey, glossTerms, type DirectionResult, type CheckKey } from '../lib/trust';
+import { checkText, directionKey, glossTerms, type DirectionResult, type CheckKey } from '../lib/trust';
 export { directionKey, MEAN_KEY } from '../lib/trust';
 import { stepsFor } from '../lib/steps';
 import { ConfidenceBadge } from './FieldRow';
@@ -67,9 +67,12 @@ export function CheckBox({ items }: { items: CheckKey[] }) {
   return (
     <section className={`checkbox ${items.length ? '' : 'clear'}`} data-testid="needs-checking" data-count={items.length} aria-labelledby="check-h">
       <h3 id="check-h" className="field-label">{items.length ? <IconAlert size={16} /> : <IconCheck size={16} />} {t('check_title')}</h3>
-      {items.length ? <ul>{items.map((k) => <li key={k} data-check={k}>{t(k)}</li>)}</ul> : <p className="small">{t('check_none')}</p>}
+      {items.length ? <ul>{items.map(item => {
+        const key = typeof item === 'string' ? item : item.label;
+        return <li key={key} data-check={key}>{checkText(item, t)}</li>;
+      })}</ul> : <p className="small">{t('check_none')}</p>}
     </section>
   );
 }
 
-export const checkLines = (items: CheckKey[], t: TFn) => items.map((k) => t(k));
+export const checkLines = (items: CheckKey[], t: TFn) => items.map((k) => checkText(k, t));

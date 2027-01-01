@@ -1,3 +1,4 @@
+import { distinctDates } from '../cardChoices';
 import { buildGoalReply } from '../reply-goals';
 import type { ActionCard, DocType, Lang } from '../types';
 import { cleanOcr } from './normalize';
@@ -27,7 +28,8 @@ export function extractRules(rawText: string, opts: { userLanguage: Lang; docLan
   const type: DocType = docType.value ?? 'unknown';
   const repairYears = opts.repairYears ?? (opts.ocrConfidence !== 100);
   let dl = findDeadline(text, type, docLanguage.value, repairYears);
-  const { reducedClause, ...amount } = findMoney(text, type, dl.field.value);
+  const amountsSeen = listAmounts(text);
+  const { reducedClause, ...amount } = findMoney(text, type, dl.field.value, amountsSeen.length);
   if (reducedClause) dl = findDeadline(text, type, docLanguage.value, repairYears, reducedClause);
   const reference = findReference(text);
   const card: ActionCard = {
@@ -45,8 +47,8 @@ export function extractRules(rawText: string, opts: { userLanguage: Lang; docLan
     labelQuote: type === 'medicine_label' ? findLabelQuote(text) : undefined,
     nextAction: { text: '' },
     reply: { docLang: docLanguage.value ?? 'en', docText: '', userText: '' },
-    datesSeen: dl.seen,
-    amountsSeen: listAmounts(text),
+    datesSeen: distinctDates(dl.seen),
+    amountsSeen,
     ocrText: text,
     ocrConfidence: opts.ocrConfidence ?? null,
   };

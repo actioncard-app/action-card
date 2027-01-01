@@ -32,7 +32,12 @@ eq('no payment in German', moneyDirection(extractRules('Es ist keine Zahlung erf
 
 // what needs checking
 const fine = extractRules('Verwarnungsgeld\nBitte zahlen Sie 35,00 € bis zum 19.10.2026 \nAktenzeichen: 702.41.883915.6\nIBAN DE12 3456 7890 1234 5678 90', { userLanguage: 'en', ocrConfidence: 92 });
-eq('clean fine: nothing to check', needsChecking(fine), []);
+eq('fine flags the medium reference and invalid IBAN', needsChecking(fine), [
+  { label: 'reference', confidence: 'medium' }, { label: 'iban', confidence: 'low' },
+]);
+eq('confirmed fine: nothing to check', needsChecking({
+  ...fine, reference: { ...fine.reference, edited: true }, iban: { ...fine.iban!, edited: true },
+}), []);
 const bare = extractRules('Hotel\nTotal 120,00 €', { userLanguage: 'en', ocrConfidence: 50 });
 const items = needsChecking(bare);
 for (const k of ['chk_no_deadline', 'chk_direction_unclear', 'chk_no_reference', 'chk_no_contact', 'chk_ocr_low']) eq(`bare doc flags ${k}`, items.includes(k as never), true);

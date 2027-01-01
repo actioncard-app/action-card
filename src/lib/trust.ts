@@ -4,7 +4,7 @@
 import type { ActionCard, Confidence } from './types';
 import { findAmounts, noPaymentMatch, paymentRuledOut, REFUND_CUE } from './extract/money';
 import { pagesOf } from './pages';
-import type { Key } from './i18n';
+import type { Key, TFn } from './i18n';
 
 export type Direction = 'pay' | 'refund' | 'deposit' | 'fee' | 'unclear';
 export const DIR_KEY: Record<Direction, Key> = { pay: 'dir_pay', refund: 'dir_refund', deposit: 'dir_deposit', fee: 'dir_fee', unclear: 'dir_unclear' };
@@ -83,7 +83,13 @@ export function hasContact(text: string): boolean {
   return CONTACT.test(fold(text));
 }
 
-export type CheckKey = 'chk_no_deadline' | 'chk_start_unknown' | 'chk_from_receipt' | 'chk_deadline_guess' | 'chk_date_repaired' | 'chk_date_ambiguous' | 'chk_no_amount' | 'chk_amount_guess' | 'chk_direction_unclear' | 'chk_no_reference' | 'chk_no_contact' | 'chk_ocr_low' | 'chk_doctype_unknown' | 'chk_appointment';
+export type CheckKey = { label: Key; confidence: 'medium' | 'low' } | 'chk_no_deadline' | 'chk_start_unknown' | 'chk_from_receipt' | 'chk_deadline_guess' | 'chk_date_repaired' | 'chk_date_ambiguous' | 'chk_no_amount' | 'chk_amount_guess' | 'chk_direction_unclear' | 'chk_no_reference' | 'chk_no_contact' | 'chk_ocr_low' | 'chk_doctype_unknown' | 'chk_appointment';
+
+export function checkText(check: CheckKey, t: TFn): string {
+  if (typeof check === 'string') return t(check);
+  return `${t(check.label)} — ${t(check.confidence === 'medium' ? 'conf_medium' : 'conf_low')}`;
+}
+
 /** Plain list of what the user should double-check, most important first. Edited fields are never flagged. */
 export function needsChecking(card: ActionCard, dir = moneyDirection(card)): CheckKey[] {
   const out: CheckKey[] = [];
@@ -112,6 +118,21 @@ export function needsChecking(card: ActionCard, dir = moneyDirection(card)): Che
   if (!med && !card.reference.edited && !card.reference.value) out.push('chk_no_reference');
   if (!med && !hasContact(pagesOf(card).map((p) => p.text).join('\n'))) out.push('chk_no_contact');
   if (card.ocrConfidence !== null && card.ocrConfidence < 70) out.push('chk_ocr_low');
+
+  // Mirror FieldRow and DirectionLine, retaining more specific warnings above.
+  function badge(label: Key, field: { confidence: Confidence | null; edited?: boolean }) {
+    const { confidence, edited } = field;
+    if (!edited && (confidence === 'medium' || confidence === 'low')) out.push({ label, confidence });
+  }
+  if (!out.includes('chk_deadline_guess') && !out.includes('chk_no_deadline') && !out.includes('chk_start_unknown')) {
+    badge(dl.kind === 'expiry' ? 'expiry' : dl.kind === 'appointment' ? 'appointment' : 'deadline', dl);
+  }
+  if (!out.includes('chk_amount_guess') && !out.includes('chk_no_amount')) badge('money', card.amount);
+  if (card.amount.value) badge('dir_label', dir);
+  if (!out.includes('chk_no_reference')) badge('reference', card.reference);
+  if (card.iban?.value) badge('iban', card.iban);
+  if (!out.includes('chk_doctype_unknown')) badge('doc_type', card.docType);
+  badge('doc_language', card.docLanguage);
   return out;
 }
 

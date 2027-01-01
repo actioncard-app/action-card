@@ -1,0 +1,71 @@
+Answer key
+Print single-sided at actual size on US Letter. Scan each letter separately, not this page. For every letter, also check
+the reply draft in the original language and English.
+The free version allows 4 scans per 30 days and reads only the first page of a PDF. Use Pro or the free trial for all 8
+letters and both pages of letter 2.
+
+1. German traffic fine (p. 1)
+Type: Parking fine
+Next action: Pay €35.00 using reference TEST-BG-
+Deadline: 15 Feb 2027
+270101.
+Amount: €35.00 — pay
+Tests: Calculates 14 days from the letter date (1 Feb 2027) and reads the payment details.
+
+2. German debt-collection reminder (pp. 2–3)
+Type: Debt collection
+Next action: Pay the total of €1,234.56 by 19 Feb 2027,
+Deadline: 19 Feb 2027
+or contact the sender to dispute it.
+Amount: €1,234.56 — pay
+Tests: Two pages: scan page 1, then use Add page for page 2, where the total and deadline appear.
+
+3. German immigration appointment (p. 4)
+Type: Immigration / visa appointment
+Next action: Attend with your passport, current
+Deadline: 18 Feb 2027, 10:30
+residence permit, photo, and other listed documents.
+Amount: Nothing
+Tests: Appointment letter with several other dates and no money involved.
+
+4. German utility credit note (p. 5)
+Type: Utility bill / credit note
+Next action: Do not pay. Check your bank account for
+Deadline: 26 Feb 2027 (refund by)
+the refund by 26 Feb 2027.
+Amount: €142.50 — receive
+Tests: Reads a negative balance (-€142,50) as a refund to you, not a bill.
+
+5. Spanish parking fine (p. 6)
+Type: Parking fine
+Next action: Pay the discounted €45 by 23 Feb 2027
+Deadline: 23 Feb 2027
+using reference TEST-MUL-270105.
+Amount: €45 — pay (€90 after discount ends)
+Tests: Calculates 20 calendar days from 3 Feb 2027 and distinguishes the two fine amounts.
+
+6. Spanish landlord notice (p. 7)
+Type: Rental / lease notice
+Next action: Reply in writing by 22 Feb 2027 to accept
+Deadline: 22 Feb 2027
+or reject the new monthly rent.
+Amount: €1,250.00/month — pay
+Tests: Separates the reply deadline from the date the new rent starts (1 Mar 2027).
+
+7. Spanish TIE appointment (p. 8)
+Type: Immigration / visa appointment
+Next action: Attend in person with your passport, old
+Deadline: 25 Feb 2027, 09:40
+card, form, photo, and other listed documents.
+Amount: Nothing
+Tests: Spanish appointment with no payment; checks accents and Spanish date formats.
+
+8. Spanish electricity bill (p. 9)
+Type: Utility bill
+Next action: No action needed. Keep the bill for your
+Deadline: None
+records.
+Amount: Nothing — €0.00
+Tests: Recognizes a €0.00 balance and does not ask you to pay the already-paid amount.
+
+SAMPLE – LetterScan test document – not a real letter

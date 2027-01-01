@@ -1,3 +1,4 @@
+import { cardChoices } from './cardChoices';
 import { isCardDone, cardStatus } from './saved';
 import { statusLabel, tv11, renewalCategoryLabel } from './v11-copy';
 import type { RenewalItem } from './renewals';
@@ -12,7 +13,7 @@ import type { Confidence, UiLangCode } from './types';
 import { makeT, type Key, type TFn } from './i18n';
 const CONF_KEY: Record<Confidence, Key> = { high: 'conf_high', medium: 'conf_medium', low: 'conf_low' };
 import { calcAnchor, calcText, calcWarning } from './extract/relative';
-import { directionKey, moneyDirection, needsChecking } from './trust';
+import { checkText, directionKey, moneyDirection, needsChecking } from './trust';
 import { stepsFor } from './steps';
 
 // Helvetica's WinAnsi repertoire, including the CP1252 punctuation mapped by jsPDF.
@@ -156,7 +157,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: UiLangCode =
     y += 3;
   }
   for (const o of card.otherDeadlines ?? []) text(t('pdf_other', { v: `${o.iso ? formatDate(o.iso, L) : t('date_unknown')} - "${o.snippet}"${o.calc ? ' (' + calcText(o.calc, (i) => formatDate(i, ul), ul) + ')' : ''}` }), 8, 'normal', [90, 90, 90]);
-  field(t('money'), card.amount, card.amount.value ? formatAmount(card.amount.value, L) : '');
+  field(t('money'), cardChoices(card, t).amount, card.amount.value ? formatAmount(card.amount.value, L) : '');
   const dir = moneyDirection(card);
   if (card.amount.value) {
     text(`${t('dir_label')}: ${t(directionKey(dir))}${dir.confidence ? ' - ' + t('pdf_conf', { v: t(CONF_KEY[dir.confidence]) }) : ''}`, 10, 'bold', [15, 76, 92]);
@@ -178,7 +179,7 @@ export function cardToPdf(card: ActionCard, thumbnail?: string, ul: UiLangCode =
   const checks = needsChecking(card, dir);
   head(t('pdf_check'));
   if (!checks.length) text(t('check_none'), 9.5);
-  for (const k of checks) text(`- ${t(k)}`, 9.5, 'normal', [110, 70, 0]);
+  for (const k of checks) text(`- ${checkText(k, t)}`, 9.5, 'normal', [110, 70, 0]);
   y += 4;
   head(t('draft_reply', { lang: LANG_NAMES[card.reply.docLang] }));
   text(card.reply.docText, 10);
