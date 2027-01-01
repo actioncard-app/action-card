@@ -17,6 +17,7 @@ import { IconAlert, IconArrow, IconBank, IconCalendar, IconCoins, IconDownload, 
 import { validIban } from '../lib/extract/iban';
 import type { Current } from '../App';
 import { useLang, useT, makeT, type TFn } from '../lib/i18n';
+import { missingPages } from '../lib/pagemarker';
 import { pageOf, pagesOf, textWithMarkers } from '../lib/pages';
 import { moneyDirection, needsChecking } from '../lib/trust';
 import { toggleStep } from '../lib/steps';
@@ -93,7 +94,21 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
       reader.onerror = () => bad(reader.error);
       reader.readAsDataURL(b);
     })));
-  const nPages = pagesOf(card).length;
+  const pages = pagesOf(card);
+  const nPages = pages.length;
+  const pdfTotal = card.freePdfTotalPages;
+  const showPdfNote = pdfTotal !== undefined && pdfTotal > nPages;
+  const missing = card.manual || showPdfNote ? null : missingPages(pages);
+  const pageVars = missing && { n: missing.total, p: missing.page };
+  const nextAction = pageVars && !card.nextAction.edited && card.deadline.value === null && card.amount.value === null
+    ? t('missing_pages_action', pageVars)
+    : card.nextAction.edited || ul === L ? card.nextAction.text : fieldAction(card, ul) ?? card.nextAction.text;
+  const addPage = proOnly(() => {
+    if (!onAddPage) return;
+    if (!isNative()) return pageInput.current?.click();
+    nativePhoto('camera').then(f => { if (f) { setCamErr(null); onAddPage(f); } })
+      .catch(err => setCamErr(cameraErrorText(err, t)));
+  });
   const pg = (snippet: string | null | undefined) => pageOf(card, snippet);
   const type: DocType = card.docType.value ?? 'unknown';
   // Leaving the card (tab switch, back, new scan) stops Read aloud right away.
@@ -208,9 +223,18 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
           <IconAlert /> <span><strong>{tv11(ul, 'hard_to_read')}</strong> {card.ocrText.trim() ? '' : t('note_no_text')}</span>
         </div>
       )}
+      {pageVars && (
+        <div className="alert info missing-pages" role="status" data-testid="missing-pages-banner">
+          <strong>{t('missing_pages', pageVars)}</strong>
+          {onAddPage && <button type="button" className="btn primary" disabled={saving || busy || working}
+            data-testid="missing-pages-add-btn" data-pro={limited ? '1' : undefined} onClick={addPage}>
+            {limited ? <IconStar size={18} /> : <IconPlus size={18} />} {t('add_page')}{proPill}
+          </button>}
+        </div>
+      )}
       <SummaryBox card={card} typeLabel={typeLabelUi(type, ul)} date={(i) => formatDateShort(i, ul)} money={(a, c) => formatMoney(a, c, ul)} />
-      {card.freePdfTotalPages !== undefined && card.freePdfTotalPages > nPages && (
-        <div className="alert info" data-testid="pdf-pages-note">{t('core_pdf_pages', { m: card.freePdfTotalPages })}</div>
+      {showPdfNote && (
+        <div className="alert info" data-testid="pdf-pages-note">{t('core_pdf_pages', { m: pdfTotal })}</div>
       )}
       <section className="todo" aria-label={t('what_to_do')}>
         <div className="todo-chips">
@@ -229,7 +253,7 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
         </div>
         <section className="next" data-testid="next-action">
           <div className="field-label light"><span className="field-ic" aria-hidden><IconArrow size={16} /></span>{t('next_action')}</div>
-          <EditableText value={card.nextAction.edited || ul === L ? card.nextAction.text : fieldAction(card, ul) ?? card.nextAction.text} onSave={(x) => onChange({ ...card, nextAction: { text: x, edited: true } })} className="next-text" />
+          <EditableText value={nextAction} onSave={(x) => onChange({ ...card, nextAction: { text: x, edited: true } })} className="next-text" />
         </section>
         <div className="status-strip" data-testid="card-status-strip">
           <span className="small muted">{tv11(ul, 'status_label')}:</span>
@@ -282,11 +306,7 @@ export default function CardView({ saving, current, onTrackReminder, onChange, o
                 if (f) onAddPage(f);
               }} />
               <button type="button" className="btn small secondary add-page" disabled={saving || busy || working} data-testid="add-page-btn" data-pro={limited ? '1' : undefined}
-                onClick={proOnly(() => {
-                  if (!isNative()) return pageInput.current?.click();
-                  nativePhoto('camera').then(f => { if (f) { setCamErr(null); onAddPage(f); } })
-                    .catch(err => setCamErr(cameraErrorText(err, t)));
-                })}>
+                onClick={addPage}>
                 {limited ? <IconStar size={18} /> : <IconPlus size={18} />} {t('add_page')}{proPill}
               </button>
             </>
