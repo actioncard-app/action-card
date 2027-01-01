@@ -189,7 +189,7 @@ assert.equal(pending.size, 0);
 setNotifDriverForTests(null);
 
 const { extractRules, regenerateActions } = await import('../src/lib/extract');
-const { addPage, extractPages, readPageQr } = await import('../src/lib/pages');
+const { addPage, classifyAddedPage, extractPages, readPageQr } = await import('../src/lib/pages');
 const { applyReceived } = await import('../src/lib/receipt');
 const { selectDeadline } = await import('../src/lib/extract/dates');
 const { normalizeEn } = await import('../src/lib/tts/en-normalize');
@@ -263,6 +263,24 @@ const savingMarkup = renderToStaticMarkup(createElement(CardView, {
   onChange() {}, onAddPage() {}, async onSave() {}, async onSteps() {}, onNew() {},
 }));
 for (const control of ['input', 'btn']) assert.match(savingMarkup, new RegExp('<[^>]*disabled[^>]*data-testid="add-page-' + control + '"'));
+
+// A dismissed warning stops after classification. Only Add anyway may extend the card.
+const finePage = { text: 'Bußgeldbescheid\nAktenzeichen: TEST-BG-270101\nBetrag: 35,00 EUR', confidence: 100 };
+const debtPage = { text: 'Muster-Inkasso GmbH\nAktenzeichen: OTHER-8822\nSeite 2', confidence: 95 };
+const fine = extractPages([finePage], 'en', 'de');
+const originalFine = structuredClone(fine);
+assert.equal(classifyAddedPage(fine, debtPage), 'different');
+assert.equal(classifyAddedPage(fine, finePage), 'duplicate');
+assert.deepEqual(fine, originalFine);
+const fineMarkup = renderToStaticMarkup(createElement(CardView, {
+  current: { card: fine, thumbnail: '', photo: new Blob(['original']), saved: true },
+  onChange() {}, onAddPage() {}, async onSave() {}, async onSteps() {}, onNew() {},
+}));
+assert.doesNotMatch(fineMarkup, /data-testid="page-count"/);
+assert.equal(fineMarkup.match(/class="page-thumb"/g)?.length, 1);
+assert.match(fineMarkup, /data-testid="add-page-btn"/);
+assert.deepEqual(addPage(fine, debtPage, 'de').pages, [finePage, debtPage]);
+assert.deepEqual(fine, originalFine);
 
 function checkCredit(line: string, amount: number, currency: string) {
   const bill = scan('Energy bill\n' + line);

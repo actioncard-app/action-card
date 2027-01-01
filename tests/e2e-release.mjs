@@ -10,7 +10,7 @@ const pdf = digitalPdf().toString('base64');
 const browser = await launch(process.env.ENGINE || 'webkit');
 const base = 'https://letterscan.test/';
 try {
-  const ctx = await browser.newContext({ serviceWorkers: 'block' });
+  const ctx = await browser.newContext({ serviceWorkers: 'block', hasTouch: true });
   let workers = 0;
   await ctx.route(base + '**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -29,8 +29,8 @@ try {
     window.files = ['one', 'two'].map(token => ({ token, url: 'file:///Documents/Inbox/' + token + '.pdf' }));
     window.check = new Promise(ok => { window.entitlements = ok; });
     const plugins = {
-      App: [], VisionOCR: ['supportedLanguages', 'recognize'], NativePurchases: ['getPurchases', 'getProduct', 'isBillingSupported', 'purchaseProduct'],
-      OpenIn: ['pending', 'acknowledge'], Filesystem: ['stat', 'readFile'],
+      App: [], Camera: ['getPhoto'], VisionOCR: ['supportedLanguages', 'recognize'], NativePurchases: ['getPurchases', 'getProduct', 'isBillingSupported', 'purchaseProduct'],
+      OpenIn: ['pending', 'acknowledge'], Filesystem: ['stat', 'readFile', 'writeFile', 'deleteFile'], Share: ['share'],
       LocalNotifications: ['getPending', 'checkPermissions', 'cancel', 'schedule'],
     };
     window.CapacitorCustomPlatform = { name: 'ios' };
@@ -45,7 +45,13 @@ try {
       async nativePromise(plugin, method, opts) {
         switch (method) {
           case 'supportedLanguages': return { languages: ['en-US'] };
-          case 'recognize': return { lines: [{ text: 'Invoice for new services\nCustomer reference: OTHER-8822', confidence: 1, x: 0, y: 0, w: 1, h: 1 }] };
+          case 'getPhoto': {
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 600;
+            return { dataUrl: canvas.toDataURL('image/jpeg'), format: 'jpeg' };
+          }
+          case 'writeFile': window.exportedPdf = opts.data; return { uri: 'file:///tmp/card.pdf' };
+          case 'recognize': return { lines: [{ text: window.nextText ?? 'Invoice for new services\nCustomer reference: OTHER-8822', confidence: 1, x: 0, y: 0, w: 1, h: 1 }] };
           case 'pending': return { files: window.files };
           // Simulate a bridge still reporting the last URL after a restart.
           case 'acknowledge': return {};
@@ -268,6 +274,66 @@ try {
   await page.locator('.hist-open').first().click();
   assert.match(await id('ocr-text').textContent(), /TEST-0921/);
   assert.equal(await page.locator('.page-thumb').count(), 1);
+  // Saved Pro card. Compare the actual native share payload, including embedded photos.
+  async function exportCard() {
+    await page.evaluate(() => { window.exportedPdf = null; });
+    await id('pdf-btn').click();
+    await page.waitForFunction(() => window.exportedPdf && !document.querySelector('[data-testid=pdf-btn]').disabled);
+    const bytes = Buffer.from(await page.evaluate(() => window.exportedPdf), 'base64');
+    // jsPDF generates a fresh timestamp and file ID on every export.
+    return bytes.toString('latin1').replace(/\/CreationDate \([^)]*\)/, '').replace(/\/ID \[[^\]]*\]/, '');
+  }
+  await page.setViewportSize({ width: 393, height: 852 });
+  async function addCameraPhoto() {
+    await id('add-page-btn').tap();
+    await id('photo-use').or(id('page-different')).or(id('page-duplicate')).waitFor();
+    if (await id('photo-use').isVisible()) await id('photo-use').tap();
+  }
+  const session = () => page.evaluate(() => JSON.parse(sessionStorage.getItem('action-card-current')));
+  await page.waitForFunction(() => JSON.parse(sessionStorage.getItem('action-card-current'))?.saved);
+  const before = await session();
+  const originalPdf = await exportCard();
+  assert.ok(originalPdf.includes('TEST-0921') && !originalPdf.includes('OTHER-8822'));
+  for (const action of ['page-cancel', 'Escape', 'page-skip']) {
+    if (action === 'page-skip') await page.evaluate(text => { window.nextText = text; }, before.card.pages[0].text);
+    await addCameraPhoto();
+    await id(action === 'page-skip' ? 'page-duplicate' : 'page-different').waitFor();
+    // Require a fresh session write after processing.
+    await page.evaluate(() => sessionStorage.removeItem('action-card-current'));
+    if (action === 'Escape') {
+      await page.keyboard.press('Escape');
+    } else await id(action).tap();
+    await id('action-card').waitFor();
+    assert.equal(await id('page-count').count(), 0);
+    assert.deepEqual(await page.locator('.page-no').allTextContents(), ['1']);
+    assert.ok(await id('add-page-btn').isVisible() && await id('add-page-btn').isEnabled());
+    assert.ok(await id('save-btn').isDisabled());
+    assert.ok(await exportCard() === originalPdf, action + ' changed the PDF');
+    await page.waitForFunction(() => sessionStorage.getItem('action-card-current'));
+    assert.deepEqual(await session(), before);
+    console.log(action, 'preserved saved state, one thumbnail, Add page, session and PDF');
+  }
+  await page.evaluate(() => { delete window.nextText; });
+  await addCameraPhoto();
+  await id('page-new-scan').tap();
+  await id('action-card').waitFor();
+  assert.match(await id('ocr-text').textContent(), /OTHER-8822/);
+  assert.doesNotMatch(await id('ocr-text').textContent(), /TEST-0921/);
+  assert.deepEqual(await page.locator('.page-no').allTextContents(), ['1']);
+  await id('tab-history').click();
+  await page.locator('.hist-open').first().click();
+  await id('action-card').waitFor();
+  assert.ok(await exportCard() === originalPdf, 'saved copy changed');
+  await addCameraPhoto();
+  await id('page-add-anyway').tap();
+  await id('page-count').waitFor();
+  assert.deepEqual(await page.locator('.page-no').allTextContents(), ['1', '2']);
+  assert.ok(await id('add-page-btn').isVisible() && await id('save-btn').isEnabled());
+  const combinedPdf = await exportCard();
+  assert.ok(combinedPdf.includes('OTHER-8822'));
+  const imageCount = pdf => pdf.match(/\/Subtype \/Image\b/g).length;
+  assert.equal(imageCount(combinedPdf), imageCount(originalPdf) + 1);
+  console.log('Add anyway produced two thumbnails, Add page, unsaved edits and a PDF with the extra text and photo');
   assert.deepEqual(errors, []);
   console.log('Release app, worker, import queue, StoreKit, lock and IndexedDB checks passed');
 } finally {
